@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync, copyFileSync, chmodSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync, chmodSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { COMPOSE_TARGET_FILE, CONTROL_CLI, DEFAULT_RUNNER, type ResolvedFactory, type ResolvedRunner } from "@ofsc/shared";
 import type { Diagnostics } from "../diagnostics.js";
@@ -115,9 +115,8 @@ The \`runtime/\` folder, which holds the control service, is supplied by the bui
 /** The operator's file in the folder's top level, which a rebuild keeps. */
 const KEPT = ".env";
 
-/** Writes the Compose folder. Precondition: no compile errors and checkOutDir returned true. Replaces a previous build, keeping its top-level `.env`. */
-export function emitCompose(f: ResolvedFactory, tree: RawTree, outDir: string): void {
-  const out = resolve(outDir);
+/** Writes the whole folder into `dir`, which must not exist yet. */
+function writeFolder(f: ResolvedFactory, tree: RawTree, dir: string): void {
   const files = new Map<string, string>();
   files.set("compose.yaml", renderComposeYaml(f));
   files.set(COMPOSE_TARGET_FILE, JSON.stringify(renderComposeTarget(f), null, 2) + "\n");
@@ -130,26 +129,54 @@ export function emitCompose(f: ResolvedFactory, tree: RawTree, outDir: string): 
     files.set(`runners/${slug(name)}/Dockerfile`, renderRunnerDockerfile(runner));
   }
 
-  if (existsSync(out)) {
-    for (const name of readdirSync(out)) {
-      if (name !== KEPT) rmSync(join(out, name), { recursive: true, force: true });
-    }
-  }
-  mkdirSync(out, { recursive: true });
-  mkdirSync(join(out, "workers"));
+  mkdirSync(join(dir, "workers"), { recursive: true });
   for (const [rel, content] of files) {
-    const abs = join(out, rel);
+    const abs = join(dir, rel);
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, content);
   }
-  chmodSync(join(out, "factory"), 0o755);
+  chmodSync(join(dir, "factory"), 0o755);
 
   for (const w of Object.values(f.workers)) {
     const own = tree.workers[w.name]?.skills ?? [];
     for (const s of w.skills) {
       const src = own.find((k) => k.name === s.name) ?? tree.skills.find((k) => k.name === s.name);
       if (src === undefined) continue;
-      copyDir(join(tree.root, src.dir), join(out, s.path));
+      copyDir(join(tree.root, src.dir), join(dir, s.path));
     }
+  }
+}
+
+/**
+ * Writes the Compose folder. Precondition: no compile errors and checkOutDir returned true.
+ * Builds a sibling folder, copies the top-level `.env` of a previous build into it, then swaps it in.
+ * On an I/O error it throws, and `outDir` is as it was before the call; no temporary sibling is left.
+ */
+export function emitCompose(f: ResolvedFactory, tree: RawTree, outDir: string): void {
+  const out = resolve(outDir);
+  const fresh = `${out}.ofsc-new-${process.pid}`;
+  const old = `${out}.ofsc-old-${process.pid}`;
+  let moved = false;
+  try {
+    rmSync(fresh, { recursive: true, force: true });
+    rmSync(old, { recursive: true, force: true });
+    mkdirSync(dirname(out), { recursive: true });
+    writeFolder(f, tree, fresh);
+    const hadPrevious = existsSync(out);
+    if (hadPrevious) {
+      if (existsSync(join(out, KEPT))) copyFileSync(join(out, KEPT), join(fresh, KEPT));
+      renameSync(out, old);
+      moved = true;
+    }
+    renameSync(fresh, out);
+    moved = false;
+    // The swap is done; failing to delete the old copy must not turn a finished build into an error.
+    if (hadPrevious) { try { rmSync(old, { recursive: true, force: true }); } catch { /* best effort */ } }
+  } catch (e) {
+    rmSync(fresh, { recursive: true, force: true });
+    if (moved) {
+      try { rmSync(out, { recursive: true, force: true }); renameSync(old, out); } catch { /* the previous build stays at `old` */ }
+    }
+    throw e;
   }
 }

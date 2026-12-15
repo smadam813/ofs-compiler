@@ -48,7 +48,11 @@ export function check(root: string): CompileResult {
 export function build(root: string, outDir: string): CompileResult {
   const c = runChecks(root);
   if (c.resolved !== null && !c.diags.hasErrors() && checkOutDir(root, outDir, c.diags) && !c.diags.hasErrors()) {
-    emitCompose(c.resolved, c.tree, outDir);
+    try {
+      emitCompose(c.resolved, c.tree, outDir);
+    } catch (e) {
+      c.diags.error("OFS302", outDir, `The output folder could not be written; a previous build is left as it was: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
   return { diagnostics: c.diagnostics, resolved: c.resolved };
 }

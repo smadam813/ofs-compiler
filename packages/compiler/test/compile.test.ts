@@ -1,10 +1,10 @@
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test } from "vitest";
+import { afterEach, expect, test } from "vitest";
 import { build, check } from "../src/compile.js";
-import { errorCodes, warningCodes, writeTree } from "./helpers.js";
+import { errorCodes, listFiles, warningCodes, writeTree } from "./helpers.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FULL = resolve(__dirname, "fixtures/valid-full");
@@ -62,4 +62,49 @@ test("build writes nothing and reports OFS300 when the output directory is insid
   const root = writeTree({}); const out = join(root, "build");
   expect(errorCodes(build(root, out).diagnostics)).toEqual(["OFS300"]);
   expect(existsSync(out)).toBe(false);
+});
+
+// A rebuild writes a sibling folder and swaps it in.
+const SKILL = { "skills/testing/SKILL.md": "---\nname: testing\ndescription: t\n---\nBody\n", "skills/testing/notes.txt": "extra" };
+const cleanups: string[] = [];
+afterEach(() => { for (const d of cleanups.splice(0)) { try { chmodSync(join(d, "skills/testing/notes.txt"), 0o644); } catch { /* not that tree */ } rmSync(d, { recursive: true, force: true }); } });
+const tracked = (files: Record<string, string | null>): string => { const t = writeTree(files); cleanups.push(t); return t; };
+const outParent = (): string => { const p = mkdtempSync(join(tmpdir(), "o-")); cleanups.push(p); return p; };
+const listing = (dir: string): Record<string, string> => Object.fromEntries(listFiles(dir).map((f) => [f, readFileSync(join(dir, f), "utf8")]));
+const temporaries = (out: string): string[] => readdirSync(dirname(out)).filter((n) => n.includes(".ofsc-"));
+
+test.skipIf(process.getuid?.() === 0)("a rebuild that fails leaves the previous build and its .env untouched", () => {
+  const out = join(outParent(), "b");
+  expect(errorCodes(build(tracked({}), out).diagnostics)).toEqual([]);
+  writeFileSync(join(out, ".env"), "GITHUB_TOKEN=kept\n");
+  const before = listing(out);
+  const tree = tracked(SKILL); chmodSync(join(tree, "skills/testing/notes.txt"), 0o000);   // an extra file the loader never reads
+  const r = build(tree, out);
+  expect(errorCodes(r.diagnostics)).toEqual(["OFS302"]);
+  expect(listing(out)).toEqual(before);
+  expect(temporaries(out)).toEqual([]);
+});
+
+test.skipIf(process.getuid?.() === 0)("a first build that fails leaves no folder", () => {
+  const out = join(outParent(), "b");
+  const tree = tracked(SKILL); chmodSync(join(tree, "skills/testing/notes.txt"), 0o000);
+  expect(errorCodes(build(tree, out).diagnostics)).toEqual(["OFS302"]);
+  expect(existsSync(out)).toBe(false);
+  expect(temporaries(out)).toEqual([]);
+});
+
+test("a rebuild keeps .env and drops a stale file, leaving no temporary folder", () => {
+  const out = join(outParent(), "b");
+  build(tracked({}), out);
+  writeFileSync(join(out, ".env"), "GITHUB_TOKEN=abc\n"); writeFileSync(join(out, "stale.txt"), "old");
+  expect(errorCodes(build(tracked({}), out).diagnostics)).toEqual([]);
+  expect(readFileSync(join(out, ".env"), "utf8")).toBe("GITHUB_TOKEN=abc\n");
+  expect(existsSync(join(out, "stale.txt"))).toBe(false);
+  expect(temporaries(out)).toEqual([]);
+});
+
+test("a build into a folder whose parent does not exist yet creates the parent", () => {
+  const out = join(outParent(), "a/b/c");
+  expect(errorCodes(build(tracked({}), out).diagnostics)).toEqual([]);
+  expect(existsSync(join(out, "compose.yaml"))).toBe(true);
 });
