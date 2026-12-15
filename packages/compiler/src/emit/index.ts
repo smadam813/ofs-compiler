@@ -173,9 +173,15 @@ export function emitCompose(f: ResolvedFactory, tree: RawTree, outDir: string): 
     // The swap is done; failing to delete the old copy must not turn a finished build into an error.
     if (hadPrevious) { try { rmSync(old, { recursive: true, force: true }); } catch { /* best effort */ } }
   } catch (e) {
-    rmSync(fresh, { recursive: true, force: true });
+    let restoreError: unknown = null;
     if (moved) {
-      try { rmSync(out, { recursive: true, force: true }); renameSync(old, out); } catch { /* the previous build stays at `old` */ }
+      try { rmSync(out, { recursive: true, force: true }); renameSync(old, out); } catch (r) { restoreError = r; }
+    }
+    try { rmSync(fresh, { recursive: true, force: true }); } catch { /* best effort; the original error matters more */ }
+    if (restoreError !== null) {
+      const why = restoreError instanceof Error ? restoreError.message : String(restoreError);
+      const first = e instanceof Error ? e.message : String(e);
+      throw new Error(`${first}; the previous build could not be put back (${why}) and was left at ${old}`);
     }
     throw e;
   }

@@ -51,7 +51,7 @@ export function build(root: string, outDir: string): CompileResult {
     try {
       emitCompose(c.resolved, c.tree, outDir);
     } catch (e) {
-      c.diags.error("OFS302", outDir, `The output folder could not be written; a previous build is left as it was: ${e instanceof Error ? e.message : String(e)}`);
+      c.diags.error("OFS302", outDir, `The output folder could not be written; a previous build is left as it was unless this says otherwise: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
   return { diagnostics: c.diagnostics, resolved: c.resolved };
