@@ -166,7 +166,11 @@ export class PgStore implements Store {
   private constructor(
     private readonly pool: pg.Pool,
     private readonly dropSchema: { url: string; schema: string } | null,
-  ) {}
+  ) {
+    // An idle connection that Postgres drops is reported here; without a listener Node would throw and end the process.
+    // The pool replaces the connection on its next use.
+    pool.on("error", (e) => { process.stderr.write(`postgres: an idle connection failed: ${e.message}\n`); });
+  }
 
   static async connect(url: string, options: PgConnectOptions = {}): Promise<PgStore> {
     const { schema } = options;

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { PgStore } from "../src/store/pg.js";
 import { storeContract } from "./store-contract.js";
 
@@ -12,6 +12,23 @@ const freshStore = async (): Promise<PgStore> => {
   await store.migrate();
   return store;
 };
+
+test("an error from an idle pool connection is written to stderr as one line and does not throw", async () => {
+  // A pool is created without connecting, so this needs no database.
+  const store = await PgStore.connect("postgres://nobody:secret@127.0.0.1:1/none");
+  const pool = (store as unknown as { pool: { emit(event: string, e: Error): boolean } }).pool;
+  const written: string[] = [];
+  const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => { written.push(String(chunk)); return true; });
+  try {
+    expect(() => pool.emit("error", new Error("terminating connection due to administrator command"))).not.toThrow();
+  } finally {
+    spy.mockRestore();
+    await store.close();
+  }
+  expect(written).toHaveLength(1);
+  expect(written[0]).toMatch(/terminating connection due to administrator command\n$/);
+  expect(written[0]!.split("\n")).toHaveLength(2);
+});
 
 describe.skipIf(!url)("PgStore", () => {
   storeContract("PgStore", freshStore);
