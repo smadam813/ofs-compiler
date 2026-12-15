@@ -65,6 +65,10 @@ export async function cloneRepositories(
   repos: RepoRef[], paths: Paths, env: Record<string, string>,
   urlFor: (r: RepoRef) => string = (r) => `https://github.com/${r.owner}/${r.name}.git`,
 ): Promise<void> {
+  for (const repo of repos) {
+    checkName("clone", "repository owner", repo.owner, false);
+    checkName("clone", "repository name", repo.name, false);
+  }
   fs.mkdirSync(paths.workspace, { recursive: true });
   for (const repo of repos) {
     const dir = path.join(paths.workspace, checkoutDir(repo, repos));
@@ -102,7 +106,10 @@ export async function runSetupCommands(
       child.on("close", (code) => resolve({ code, output }));
     });
     if (code !== 0) {
-      throw new SetupFailure("setup", `set-up commands failed (exit ${code}): ${output.slice(-2000)}`);
+      throw new SetupFailure("setup", `set-up commands failed (exit ${code}): ${redact(output, env.GITHUB_TOKEN).slice(-2000)}`);
+    }
+    if (!fs.existsSync(envFile)) {
+      throw new SetupFailure("setup", "the set-up commands ended the shell before the environment could be read");
     }
     const result: Record<string, string> = {};
     for (const entry of fs.readFileSync(envFile, "utf8").split("\0")) {
@@ -117,20 +124,20 @@ export async function runSetupCommands(
   }
 }
 
-function checkName(what: string, value: string, allowSlash: boolean): void {
+function checkName(step: SetupStep, what: string, value: string, allowSlash: boolean): void {
   const segments = value.split("/");
   const bad = value === "" || value.startsWith("/") || value.includes("\\") || value.includes("\0")
     || (!allowSlash && segments.length > 1)
-    || segments.some((s) => s === "" || s === ".." );
-  if (bad) throw new SetupFailure("skills", `${what} ${JSON.stringify(value)} is not a safe relative path`);
+    || segments.some((s) => s === "" || s === "." || s === "..");
+  if (bad) throw new SetupFailure(step, `${what} ${JSON.stringify(value)} is not a safe relative path`);
 }
 
 /** Writes the skills as a plugin named "factory". Returns the plugin folder, or null when there are no skills. */
 export function installSkills(skills: SkillBundle[], paths: Paths): string | null {
   if (skills.length === 0) return null;
   for (const skill of skills) {
-    checkName("skill name", skill.name, false);
-    for (const file of skill.files) checkName(`file path in skill ${skill.name}`, file.path, true);
+    checkName("skills", "skill name", skill.name, false);
+    for (const file of skill.files) checkName("skills", `file path in skill ${skill.name}`, file.path, true);
   }
   fs.rmSync(paths.pluginDir, { recursive: true, force: true });
   fs.mkdirSync(path.join(paths.pluginDir, ".claude-plugin"), { recursive: true });

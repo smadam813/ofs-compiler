@@ -83,6 +83,24 @@ describe("cloneRepositories", () => {
     expect(fs.readFileSync(path.join(paths.workspace, "y-app", "README.md"), "utf8")).toBe("y/app\n");
   });
 
+  test.each([
+    ["..", "a"], [".", "a"], ["a/b", "a"], ["a\\b", "a"], ["a\0b", "a"], ["", "a"],
+    ["o", ".."], ["o", "."], ["o", "a/b"], ["o", "a\\b"], ["o", "a\0b"], ["o", ""],
+  ])("repository %j/%j is refused and nothing outside or inside the workspace is touched", async (owner, name) => {
+    fs.mkdirSync(paths.workspace, { recursive: true });
+    const outside = path.join(paths.root, "sentinel");
+    const inside = path.join(paths.workspace, "sentinel");
+    fs.writeFileSync(outside, "x"); fs.writeFileSync(inside, "x");
+    const before = fs.readdirSync(tmp).sort();
+    const err = await cloneRepositories([repo("o", "fine"), repo(owner, name)], paths, env, urlFor).then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(SetupFailure);
+    expect((err as SetupFailure).step).toBe("clone");
+    expect(fs.existsSync(outside) && fs.existsSync(inside)).toBe(true);
+    expect(fs.existsSync(path.join(paths.workspace, "fine"))).toBe(false);
+    expect(fs.readdirSync(tmp).sort()).toEqual(before);
+    expect(fs.readdirSync(paths.root).sort()).toEqual(["sentinel", "workspace"]);
+  });
+
   test("a clone that fails is a SetupFailure with step clone, and the token's value is not in the message", async () => {
     const token = "ghp_FAKE_TOKEN_VALUE";
     const bad = () => `file://${path.join(tmp, "missing", token)}`;
@@ -128,6 +146,21 @@ describe("runSetupCommands", () => {
     expect(fs.existsSync(path.join(paths.workspace, "after.txt"))).toBe(false);
   });
 
+  test("the token's value is not in a setup failure message", async () => {
+    const err = await runSetupCommands(['echo "t=$GITHUB_TOKEN"; false'], paths, { ...env, GITHUB_TOKEN: "ghp_ECHOED" })
+      .then(() => null, (e: unknown) => e);
+    expect((err as SetupFailure).step).toBe("setup");
+    expect((err as SetupFailure).message).toContain("t=***");
+    expect((err as SetupFailure).message).not.toContain("ghp_ECHOED");
+  });
+
+  test("a command that exits the shell early is a SetupFailure with step setup", async () => {
+    const err = await runSetupCommands(["exit 0"], paths, env).then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(SetupFailure);
+    expect((err as SetupFailure).step).toBe("setup");
+    expect((err as SetupFailure).message).toContain("ended the shell");
+  });
+
   test("an exported value containing a newline survives", async () => {
     const out = await runSetupCommands([`export MULTI=$'a\\nb'`], paths, env);
     expect(out.MULTI).toBe("a\nb");
@@ -157,19 +190,19 @@ describe("installSkills", () => {
     expect(installSkills([], paths)).toBeNull();
   });
 
-  test.each(["../x", "/etc/x", "a//b", "a/../../b", "", "a\\b", "a\0b"])(
+  test.each(["../x", "/etc/x", "a//b", "a/../../b", "", "a\\b", "a\0b", ".", "a/./b", "a/."])(
     "a skill file path of %j is refused and nothing is written outside the plugin folder", (bad) => {
       installSkills([skill("keep", ["SKILL.md", "kept"])], paths);
       const before = fs.readdirSync(tmp).sort();
       expect(() => installSkills([skill("ok", ["SKILL.md", "z"]), skill("bad", [bad, "evil"])], paths)).toThrow(SetupFailure);
-      try { installSkills([skill("bad", [bad, "evil"])], paths); } catch (e) { expect((e as SetupFailure).step).toBe("skills"); }
+      expect(() => installSkills([skill("bad", [bad, "evil"])], paths)).toThrow(expect.objectContaining({ step: "skills" }));
       expect(fs.readdirSync(tmp).sort()).toEqual(before);
       expect(fs.readFileSync(path.join(paths.pluginDir, "skills", "keep", "SKILL.md"), "utf8")).toBe("kept");
       expect(fs.existsSync(path.join(paths.pluginDir, "skills", "ok"))).toBe(false);
     });
 
   test.each(["", "../x", "a/b", "/x"])("a skill name of %j is refused", (name) => {
-    expect(() => installSkills([skill(name, ["SKILL.md", "x"])], paths)).toThrow(SetupFailure);
+    expect(() => installSkills([skill(name, ["SKILL.md", "x"])], paths)).toThrow(expect.objectContaining({ step: "skills" }));
   });
 });
 
