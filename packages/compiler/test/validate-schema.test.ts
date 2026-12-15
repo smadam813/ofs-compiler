@@ -43,7 +43,9 @@ test("references into common.schema.json resolve", () => {
 
 test.each(["foreman", "start", "end", "a/b"])("stage name %j is rejected by the schema", (name) => {
   const bp = `blueprint:\n  worker: foreman\n  start: { to: x }\n  stages:\n    x: { worker: foreman, prompt: p, to: end }\n    "${name}": { worker: foreman, prompt: p, to: end }\n`;
-  expect(errorCodes(run({ "factory.yaml": MINIMAL["factory.yaml"] + bp }).d.items)).toEqual(["OFS010"]);
+  const { d } = run({ "factory.yaml": MINIMAL["factory.yaml"] + bp });
+  expect(errorCodes(d.items)).toEqual(["OFS010"]);
+  for (const i of d.items) expect(i.message).toContain(name);
 });
 
 test("extends is found on a worker, the blueprint root, and a stage", () => {

@@ -24,7 +24,7 @@ export function findExtends(tree: RawTree, diags: Diagnostics): boolean {
   }
   for (const name of Object.keys(tree.workers).sort()) {
     const w = tree.workers[name]!;
-    if ("extends" in w.data) report(w.file, "/extends");
+    if (isRecord(w.data) && "extends" in w.data) report(w.file, "/extends");
   }
   return found;
 }

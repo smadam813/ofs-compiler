@@ -46,7 +46,9 @@ function describe(e: ErrorObject): string {
     return `Missing required property "${p.missingProperty}"`;
   }
   const where = e.instancePath === "" ? "" : `${e.instancePath} `;
-  return `${where}${e.message ?? "violates the schema"}`;
+  const name = typeof p.propertyName === "string" ? p.propertyName : e.propertyName;
+  const about = name === undefined ? "" : ` (property "${name}")`;
+  return `${where}${e.message ?? "violates the schema"}${about}`;
 }
 
 function validateDoc(kind: Kind, doc: RawDoc, diags: Diagnostics): void {
