@@ -1,7 +1,12 @@
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Diagnostic } from "../src/diagnostics.js";
+import type { ResolvedFactory } from "@ofsc/shared";
+import { Diagnostics, type Diagnostic } from "../src/diagnostics.js";
+import { loadFactoryTree } from "../src/load/tree.js";
+import { resolveFactory } from "../src/resolve/index.js";
+import { checkComposeTarget } from "../src/target/compose-check.js";
+import { validateSchemas } from "../src/validate/schema.js";
 
 export const MINIMAL: Record<string, string> = {
   "factory.yaml": 'schemaVersion: "0.2.0"\nname: mini\nrepositories:\n  - owner: acme\n    name: app\nworkerDefaults:\n  model: test-model\n',
@@ -39,4 +44,19 @@ export function listFiles(dir: string): string[] {
   };
   walk("");
   return out.sort();
+}
+
+/** Loads, schema-validates and resolves a tree (MINIMAL overlaid with `files`). */
+export function resolved(files: Record<string, string | null>): ResolvedFactory {
+  const diags = new Diagnostics();
+  const tree = loadFactoryTree(writeTree(files), diags);
+  validateSchemas(tree, diags);
+  return resolveFactory(tree);
+}
+
+/** Resolves a tree, runs the Compose target check, and returns the distinct codes by severity. */
+export function target(files: Record<string, string | null>): { errors: string[]; warnings: string[] } {
+  const diags = new Diagnostics();
+  checkComposeTarget(resolved(files), diags);
+  return { errors: errorCodes(diags.items), warnings: warningCodes(diags.items) };
 }
