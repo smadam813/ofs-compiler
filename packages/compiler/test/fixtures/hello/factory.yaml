@@ -1,0 +1,13 @@
+schemaVersion: "0.2.0"
+name: hello
+description: The smallest factory that runs under Docker Compose; used by the opt-in end-to-end test.
+repositories: []
+workerDefaults:
+  harness:
+    type: claude-code
+    model: Qwen3.8-Flash-Next-oQ6e-mtp
+    auth:
+      source: environment
+    x-ofsc:
+      contextTokens: 1048576
+      autoCompactPercent: 40
