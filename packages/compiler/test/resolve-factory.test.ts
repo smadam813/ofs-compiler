@@ -61,7 +61,7 @@ test("deferred is resolved per forge", () => {
 });
 test("a prompt file with a BOM and CRLF resolves like the clean file", () => {
   const t = tree({
-    "stages/b.md": "﻿Build it.\r\n",
+    "stages/b.md": "\uFEFFBuild it.\r\n",
     "factory.yaml": MINIMAL["factory.yaml"] + "blueprint:\n  worker: foreman\n  start: { to: b }\n  stages:\n    b: { worker: foreman, prompt: { file: stages/b.md }, to: end }\n",
   });
   expect(resolveBlueprint(t)!.stages.b).toMatchObject({ prompt: "Build it.\n" });

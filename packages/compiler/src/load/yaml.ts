@@ -6,7 +6,7 @@ import type { Diagnostics } from "../diagnostics.js";
  * OFS002 for anything else wrong; returns null after reporting. `file` is used only for diagnostics.
  */
 export function parseYamlMapping(text: string, file: string, diags: Diagnostics): Record<string, unknown> | null {
-  const source = text.startsWith("﻿") ? text.slice(1) : text;
+  const source = text.startsWith("\uFEFF") ? text.slice(1) : text;
   try {
     const doc = parseDocument(source, { uniqueKeys: true });
     if (doc.errors.length > 0) {
