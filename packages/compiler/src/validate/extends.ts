@@ -1,7 +1,6 @@
 import type { Diagnostics } from "../diagnostics.js";
 import type { RawTree } from "../load/tree.js";
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+import { isRecord } from "./util.js";
 
 /** Reports OFS020 for every `extends` (shared blueprint or worker); this compiler cannot resolve them. Returns true when any was found. */
 export function findExtends(tree: RawTree, diags: Diagnostics): boolean {
