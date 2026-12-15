@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { RESULT_TEXT_LIMIT, SetupError, TURN_EVENT_LIMIT } from "../src/agents/channel.js";
-import { MemorySandboxDriver } from "../src/sandbox/driver.js";
+import { MemorySandboxDriver, SandboxError } from "../src/sandbox/driver.js";
 import { DockerError } from "../src/sandbox/docker.js";
 import { toModel } from "../src/model.js";
 import { EnvSecretProvider } from "../src/secrets.js";
@@ -479,6 +479,29 @@ describe("RunService", () => {
     const events = await store.listEvents(t.id, 0);
     expect(events.map((e) => e.type)).toEqual(["turn.started", "turn.finished"]);
     expect(events.at(-1)!.data).toMatchObject({ ok: false, kind: "error" });
+  });
+
+  test("a SandboxError from any driver fails the turn as a sandbox that could not start", async () => {
+    const { svc, store, driver } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    driver.ensure = async () => { throw new SandboxError("no capacity left"); };
+    const err = await svc.ask(run, q(), live()).catch((e) => e);
+    expect(err).toBeInstanceOf(TurnFailed);
+    expect(err.message).toContain("could not start the sandbox: no capacity left");
+    expect((await store.listEvents(t.id, 0)).at(-1)!.data).toMatchObject({ ok: false, kind: "error", message: "could not start the sandbox: no capacity left" });
+  });
+
+  test("any other error before the turn is rethrown with secret values redacted", async () => {
+    const { svc, store, driver } = setup({ env: { GITHUB_TOKEN: "ghp_abcdef123456" } });
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    driver.ensure = async () => { throw new Error("unexpected: ghp_abcdef123456"); };
+    const err = await svc.ask(run, q(), live()).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(TurnFailed);
+    expect(err.message).toBe("unexpected: ***");
+    expect(JSON.stringify(await store.listEvents(t.id, 0))).not.toContain("ghp_abcdef123456");
   });
 
   test("a worker with no known runner also gets turn.finished", async () => {

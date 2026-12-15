@@ -7,8 +7,7 @@ import type { Limits } from "./config.js";
 import type { FactoryModel } from "./model.js";
 import { scopeKey } from "./records.js";
 import type { Run } from "./records.js";
-import { DockerError } from "./sandbox/docker.js";
-import { sandboxName } from "./sandbox/driver.js";
+import { SandboxError, sandboxName } from "./sandbox/driver.js";
 import type { SandboxDriver } from "./sandbox/driver.js";
 import type { SecretProvider } from "./secrets.js";
 import type { Store } from "./store/store.js";
@@ -105,13 +104,14 @@ export class RunService {
         }
         if (e instanceof TurnFailed) { await finish({ ok: false, kind: "error", message: e.message }); throw e; }
         const message = e instanceof Error ? e.message : String(e);
-        if (e instanceof DockerError) {
+        if (e instanceof SandboxError) {
           const full = `could not start the sandbox: ${message}`;
           await finish({ ok: false, kind: "error", message: full });
           throw failed(`${run.worker} failed at stage ${q.stage}: ${full}`);
         }
         await finish({ ok: false, kind: "error", message });
-        throw e;
+        // Not the original error: its message, and a cause printed with it, could hold a secret.
+        throw new Error(redact(message));
       }
       if (signal.aborted) { await finish({ ok: false, kind: "cancelled", message: "cancelled" }); throw new TurnCancelled(); }
 
