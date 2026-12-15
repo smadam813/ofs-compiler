@@ -26,7 +26,7 @@ export function renderRunnerDockerfile(r: ResolvedRunner): string {
   ];
   lines.push(
     "RUN useradd --create-home ofs",
-    "RUN mkdir -p /ofs && chown ofs /ofs",
+    "RUN mkdir -p /ofs/run && chown -R ofs /ofs",
     "WORKDIR /ofs",
     "USER ofs",
   );

@@ -151,6 +151,7 @@ A factory with no `blueprint` compiles and runs each task as a single foreman ru
 ```text
 <out-dir>/
   compose.yaml             # control service, Postgres, runner image builds
+  compose.target.json      # Compose-specific facts the runtime reads (my call)
   factory.resolved.json    # the resolved factory, nothing Compose-specific
   runners/<name>/          # Dockerfile for each runner in use
   workers/<name>/skills/   # each worker's merged skills, as SKILL.md directories
@@ -174,8 +175,10 @@ A worker with no effective runner uses a built-in default runner: Debian bookwor
 ### `compose.yaml`
 
 - **`postgres`** with a named volume.
-- **`control`**, built from `runtime/`. It mounts the Docker socket, reads `factory.resolved.json` and the skills directories read-only, takes its configuration from `.env`, and publishes its API on the host's loopback interface only.
+- **`control`**, built from `runtime/`. It mounts the Docker socket, reads `factory.resolved.json` and the skills directories read-only, takes its configuration from `.env`, and does not publish its API to the host: the API listens on loopback inside the container, and `./factory` reaches it through `docker compose exec` **(my call)**. Runner agents use a second port (7879) on all interfaces **(my call)**. Two networks: `ofs`, which sandboxes join, and `db`, which is internal and holds only Postgres and the control service, with fixed credentials `ofs` / `ofs` / database `ofs` **(my call)**.
 - **Runner images** are built before the first task. Sandboxes are not long-running Compose services; the control service starts one container per run on the Compose network.
+
+- **`compose.target.json`** holds what the runtime needs and `factory.resolved.json` must not carry: the project name, the sandbox network name, the address sandboxes use to reach the control service, and each runner's image name. The runtime never derives a name by slugging **(my call)**.
 
 ### Runner images **(my call)**
 
@@ -238,10 +241,11 @@ One task runs at a time; further submissions queue **(my call)**. The local mode
 
 Each time a sandbox starts, in this order **(my call)**. Every step must be safe to repeat, because a sandbox may be recreated mid-run:
 
+0. Connect to the control service, then receive `init`. Skills, repositories and set-up commands arrive over the connection, so the agent connects first **(my call)**.
 1. Clone the factory's non-deferred repositories and the worker's `requiredRepos` into the workspace on the volume, using `GITHUB_TOKEN`. A checkout that already exists is left as it is.
 2. Run the runner's `setupCommands` in one shell, with the workspace as the working directory. The agent inherits the resulting environment, so `export` lines persist. They run on every sandbox start, so factory authors must write them to be repeatable. A failing command fails the run before any worker turn.
 3. Install the worker's merged skills where the harness loads them.
-4. Connect to the control service and wait for turns.
+4. Report ready and wait for turns.
 
 A turn carries a prompt, an optional session to resume, and an optional schema for a constrained answer. The agent streams events back and returns the session identifier, the final text, and the constrained answer if one was requested.
 
@@ -428,7 +432,7 @@ MCP servers, long sessions, compaction at the real 419,000-token threshold, a re
 - The control service mounts the Docker socket, which is control of the host's Docker engine. Acceptable for a local proof of concept; replaced in Azure by a scoped cloud identity.
 - Workers run with permission prompts off. The sandbox is the boundary, and with network policy unsupported it has open outbound access.
 - `GITHUB_TOKEN` is present in every sandbox. Scope it to the one repository, with contents and pull-request write only.
-- The control API listens on loopback only and has no authentication.
+- The control API listens on loopback inside the control container, is not published to the host, and has no authentication. Sandboxes reach the control service only on the agent port, so a worker cannot answer its own gate **(my call)**.
 
 ## 14. Testing
 

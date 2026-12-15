@@ -5,3 +5,7 @@ export const DEFAULT_RUNNER_NAME = "ofsc-default";
 export const DEFAULT_RUNNER = { name: "ofsc-default", os: "linux", image: "debian:bookworm", vcpus: 2, memoryGb: 4, setupCommands: [], computerUse: false } as const;
 export const CONTROL_PORT = 7878;
 export const CONTROL_CLI = "ofs-ctl"; // command the wrapper runs inside the control service
+export const AGENT_PORT = 7879; // control service port that runner agents connect to
+export const RUN_MOUNT = "/ofs/run"; // where a run's volume is mounted
+export const FACTORY_DIR = "/ofs"; // the emitted folder's files inside the control service
+export const COMPOSE_TARGET_FILE = "compose.target.json";

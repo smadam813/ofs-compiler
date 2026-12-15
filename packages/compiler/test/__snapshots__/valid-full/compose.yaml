@@ -2,25 +2,41 @@ name: ofs-acme-engineering
 services:
   postgres:
     image: postgres:17
+    environment:
+      POSTGRES_USER: ofs
+      POSTGRES_PASSWORD: ofs
+      POSTGRES_DB: ofs
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U ofs -d ofs
+      interval: 5s
+      timeout: 5s
+      retries: 10
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks:
-      - ofs
+      - db
   control:
     build:
       context: ./runtime
-    ports:
-      - 127.0.0.1:7878:7878
     env_file:
       - .env
+    environment:
+      OFS_DATABASE_URL: postgres://ofs:ofs@postgres:5432/ofs
+      OFS_FACTORY_DIR: /ofs
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./factory.resolved.json:/ofs/factory.resolved.json:ro
       - ./workers:/ofs/workers:ro
+      - ./compose.target.json:/ofs/compose.target.json:ro
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
     networks:
       - ofs
+      - db
   runner-linux-standard:
     build:
       context: ./runners/linux-standard
@@ -30,6 +46,9 @@ services:
     networks:
       - ofs
 networks:
-  ofs: {}
+  ofs:
+    name: ofs-acme-engineering
+  db:
+    internal: true
 volumes:
   pgdata: {}

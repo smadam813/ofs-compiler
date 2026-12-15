@@ -1,0 +1,9 @@
+{
+  "target": "compose",
+  "project": "ofs-acme-engineering",
+  "network": "ofs-acme-engineering",
+  "controlUrl": "ws://control:7879",
+  "runnerImages": {
+    "linux-standard": "ofs-acme-engineering-runner-linux-standard"
+  }
+}
