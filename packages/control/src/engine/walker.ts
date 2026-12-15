@@ -3,7 +3,7 @@ import type { Limits } from "../config.js";
 import { driverOf, scopeAt, stageAt } from "../model.js";
 import type { FactoryModel } from "../model.js";
 import {
-  asTransition, briefRequest, childResult, nestedOpening, rootOpening, scopeReport, stageTurn, transitionQuestion, transitionSchema,
+  GATE_ANSWER_SCHEMA, GATE_WHEN_SCHEMA, asGateAnswer, asGateWhen, asTransition, gateAnswerQuestion, gateWhenQuestion, briefRequest, childResult, nestedOpening, rootOpening, scopeReport, stageTurn, transitionQuestion, transitionSchema,
 } from "../prompts.js";
 import { scopeKey } from "../records.js";
 import type { Cursor, Phase, Run, Task, TaskStatus, Visit } from "../records.js";
@@ -20,11 +20,11 @@ interface Pass { deps: WalkerDeps; taskId: number; signal: AbortSignal }
 
 type PhaseHandler = (p: Pass, task: Task, cursor: Cursor) => Promise<void>;
 
-/** One function per phase. Phase "awaiting" belongs to the gates work and is not walked here yet. */
+/** One function per phase. */
 const PHASES: Record<Phase, PhaseHandler> = {
   enter,
   gates,
-  awaiting: async (_p, _task, cursor) => { throw new Error(`phase "awaiting" at stage ${cursor.stage} is not handled by the walker yet`); },
+  awaiting,
   transition,
 };
 
@@ -59,9 +59,18 @@ async function begin(p: Pass, task: Task): Promise<void> {
 async function enter(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
   const { model, runs } = p.deps;
   const stage = stageAt(model, cursor.scope, cursor.stage);
+  const driver = await driverRun(p, cursor.scope);
+
+  // A stage that has its output but no edge was finished by a pass that was interrupted before the cursor moved: finish that pass.
+  const done = await latestVisit(p, scopeKey(cursor.scope), stage.name);
+  if (done && done.output !== null && done.edge === null) {
+    if (stage.kind === "leaf" && stage.worker !== driver.worker) await runs.note(driver, childResult(stage, done.output));
+    await moveTo(p, { ...cursor, phase: "gates", gate: 0 });
+    return;
+  }
+
   const visit = await findOrCreateVisit(p, cursor.scope, stage.name);
   if (!visit) return;
-  const driver = await driverRun(p, cursor.scope);
 
   if (stage.kind === "scope") {
     const brief = await briefFor(p, driver, visit, stage);
@@ -84,9 +93,59 @@ async function enter(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
   await moveTo(p, { ...cursor, phase: "gates", gate: 0 });
 }
 
-/** Gates are not checked yet: a finished stage goes straight to its transition. */
+/** The gate at the cursor's index: skipped when its condition does not hold, otherwise opened for a human, and the task waits. */
 async function gates(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
-  await moveTo(p, { ...cursor, phase: "transition", gate: 0 });
+  const { model, store, runs } = p.deps;
+  const stage = stageAt(model, cursor.scope, cursor.stage);
+  const def = stage.gates[cursor.gate];
+  if (!def) { await moveTo(p, { ...cursor, phase: "transition", gate: 0 }); return; }
+
+  const visit = await latestVisit(p, scopeKey(cursor.scope), cursor.stage);
+  if (!visit) throw new Error(`no visit of stage ${cursor.stage} in scope [${cursor.scope.join(", ")}] to put a gate on`);
+
+  if (def.when !== undefined) {
+    const { value } = await runs.ask(await driverRun(p, cursor.scope), {
+      purpose: "gate_when", stage: cursor.stage, prompt: gateWhenQuestion(stage, def),
+      schema: GATE_WHEN_SCHEMA, check: asGateWhen,
+    }, p.signal);
+    if (!value.applies) { await moveTo(p, { ...cursor, gate: cursor.gate + 1 }); return; }
+  }
+
+  // An interrupted earlier pass may already have recorded this gate.
+  let gate = await store.openGate(p.taskId);
+  if (!gate || gate.stage !== cursor.stage || gate.name !== def.name || gate.visitId !== visit.id) {
+    gate = await store.createGate({
+      taskId: p.taskId, visitId: visit.id, stage: cursor.stage, name: def.name, question: def.prompt, context: visit.output ?? "",
+    });
+  }
+  const opened = (await store.listEvents(p.taskId, 0)).some((e) => e.type === "gate.opened" && e.data["gateId"] === gate.id);
+  if (!opened) await store.appendEvent(p.taskId, "gate.opened", { gateId: gate.id, scope: scopeKey(cursor.scope), stage: cursor.stage, name: def.name });
+  await moveTo(p, { ...cursor, phase: "awaiting" });
+  await wait(p);
+}
+
+/** The human's latest answer is judged by the driver: a satisfying one closes the gate, any other leaves it open with a follow-up question. */
+async function awaiting(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
+  const { model, store } = p.deps;
+  const gate = await store.openGate(p.taskId);
+  const answer = gate?.answers[gate.answers.length - 1];
+  if (!gate || answer === undefined) { await wait(p); return; }
+
+  const def = stageAt(model, cursor.scope, cursor.stage).gates[cursor.gate];
+  if (!def) throw new Error(`stage ${cursor.stage} has no gate at index ${cursor.gate}`);
+  const { value } = await p.deps.runs.ask(await driverRun(p, cursor.scope), {
+    purpose: "gate_answer", stage: cursor.stage, prompt: gateAnswerQuestion(def, gate.question, answer),
+    schema: GATE_ANSWER_SCHEMA, check: asGateAnswer,
+  }, p.signal);
+
+  if (value.satisfied) {
+    await store.updateGate(gate.id, { status: "closed" });
+    await store.appendEvent(p.taskId, "gate.closed", { gateId: gate.id });
+    await moveTo(p, { ...cursor, phase: "gates", gate: cursor.gate + 1 });
+    return;
+  }
+  if (value.followUp !== "") await store.updateGate(gate.id, { question: value.followUp });
+  await wait(p);
 }
 
 async function transition(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
@@ -136,7 +195,8 @@ async function chooseEdge(p: Pass, cursor: Cursor, edges: ResolvedEdge[]): Promi
 async function leaveScope(p: Pass, scope: string[]): Promise<void> {
   const { model, runs } = p.deps;
   const parent = scope.slice(0, -1);
-  const wrapper = stageAt(model, parent, scope[scope.length - 1]!) as ResolvedScopeStage;
+  const wrapper = stageAt(model, parent, scope[scope.length - 1]!);
+  if (wrapper.kind !== "scope") throw new Error(`stage ${wrapper.name} in scope [${parent.join(", ")}] is not a nested scope`);
   const visit = await latestVisit(p, scopeKey(parent), wrapper.name);
   if (!visit) throw new Error(`no visit of stage ${wrapper.name} in scope [${parent.join(", ")}] to report on`);
   let report = visit.output;
@@ -200,6 +260,12 @@ async function moveTo(p: Pass, cursor: Cursor): Promise<void> {
 /** Blocked or failed: the task stops where it is and every sandbox of the task is stopped. */
 async function halt(p: Pass, status: "blocked" | "failed", reason: string): Promise<void> {
   await setStatus(p, status, reason);
+  await p.deps.runs.stopAll(p.taskId);
+}
+
+/** The task waits for a human: every sandbox of the task is stopped. */
+async function wait(p: Pass): Promise<void> {
+  await setStatus(p, "waiting", null);
   await p.deps.runs.stopAll(p.taskId);
 }
 

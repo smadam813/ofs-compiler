@@ -1,55 +1,11 @@
 import { describe, expect, test } from "vitest";
-import type { ResolvedEdge, ResolvedLeafStage, ResolvedScope, ResolvedScopeStage, ResolvedStage } from "@ofsc/shared";
-import type { Limits } from "../src/config.js";
-import { walk } from "../src/engine/walker.js";
-import type { WalkerDeps } from "../src/engine/walker.js";
-import { toModel } from "../src/model.js";
+import type { ResolvedEdge, ResolvedLeafStage, ResolvedScopeStage } from "@ofsc/shared";
 import { childResult, nestedOpening, outline, rootOpening, scopeReport, stageTurn, transitionQuestion, transitionSchema } from "../src/prompts.js";
 import type { Cursor } from "../src/records.js";
-import { RunService } from "../src/runs.js";
-import { MemorySandboxDriver, sandboxName } from "../src/sandbox/driver.js";
-import { EnvSecretProvider } from "../src/secrets.js";
+import { sandboxName } from "../src/sandbox/driver.js";
 import { MemoryStore } from "../src/store/memory.js";
-import { factoryOf, leaf, ScriptedChannel } from "./fakes.js";
-
-const LIMITS: Limits = { visitsPerStage: 5, visitsPerTask: 30, harnessTurns: 100, turnTimeoutMs: 60_000, readyTimeoutMs: 60_000 };
-
-const scope = (worker: string, start: ResolvedEdge[] | string, stages: ResolvedStage[]): ResolvedScope => ({
-  worker,
-  start: typeof start === "string" ? [{ stage: start }] : start,
-  stages: Object.fromEntries(stages.map((s) => [s.name, s])),
-});
-
-const nested = (name: string, inner: ResolvedScope, to: ResolvedEdge[] | string): ResolvedScopeStage => ({
-  kind: "scope", name, worker: inner.worker, gates: [],
-  to: typeof to === "string" ? [{ stage: to }] : to,
-  inputs: `inputs of ${name}`, outputs: `outputs of ${name}`, scope: inner,
-});
-
-/** Store, driver, channel, RunService and WalkerDeps for one factory, plus helpers to start and walk a task. */
-function setup(blueprint: ResolvedScope | null, workers: string[] = []) {
-  const model = toModel(factoryOf(blueprint, workers));
-  const store = new MemoryStore();
-  const driver = new MemorySandboxDriver();
-  const channel = new ScriptedChannel();
-  const runs = new RunService({
-    store, driver, channel, secrets: new EnvSecretProvider({}), model,
-    target: { controlUrl: "ws://control:7879" }, limits: LIMITS,
-  });
-  const deps: WalkerDeps = { store, runs, model, limits: LIMITS };
-  const start = async (prompt = "the task prompt"): Promise<number> => {
-    const t = await store.createTask(prompt);
-    await store.updateTask(t.id, { status: "running" });
-    return t.id;
-  };
-  const go = async (id: number) => {
-    await walk(deps, id, new AbortController().signal);
-    return (await store.getTask(id))!;
-  };
-  const visits = async (id: number) => (await store.listVisits(id)).map((v) => ({ scope: v.scopeKey, stage: v.stage, n: v.n }));
-  const events = async (id: number, type: string) => (await store.listEvents(id, 0)).filter((e) => e.type === type).map((e) => e.data);
-  return { model, store, driver, channel, runs, deps, start, go, visits, events };
-}
+import { leaf } from "./fakes.js";
+import { nested, scope, setup } from "./walker-env.js";
 
 const stagesOf = (root: ResolvedScope, name: string) => root.stages[name] as ResolvedLeafStage;
 
@@ -170,7 +126,7 @@ describe("walk", () => {
     const task = await env.go(id);
     expect(task.status).toBe("blocked");
     expect(task.reason).toContain("the work is not good yet");
-    expect(task.reason).toContain("a");
+    expect(task.reason).toContain("stage a");
     expect(task.cursor).toEqual({ scope: [], stage: "a", phase: "transition", gate: 0 });
     const runs = await env.store.listRuns(id);
     expect(runs).toHaveLength(2);
@@ -251,7 +207,7 @@ describe("walk", () => {
     const id = await env.start();
     const task = await env.go(id);
     expect(task.status).toBe("blocked");
-    expect(task.reason).toContain("a");
+    expect(task.reason).toContain("stage a");
     expect(task.reason).toContain("5");
     expect(task.reason).toContain("OFS_MAX_VISITS_PER_STAGE");
     expect(await env.visits(id)).toHaveLength(5);
@@ -352,5 +308,46 @@ describe("walk", () => {
       { turn: "stage:b", cursor: at([], "b", "enter") },
       { turn: "transition:b", cursor: at([], "b", "transition") },
     ]);
+  });
+
+  describe("a pass interrupted after its stage finished", () => {
+    /** A store whose updateTask rejects once, at the first cursor write into phase "gates". */
+    class FlakyCursorStore extends MemoryStore {
+      armed = true;
+      override async updateTask(id: number, patch: Parameters<MemoryStore["updateTask"]>[1]) {
+        if (this.armed && patch.cursor?.phase === "gates") { this.armed = false; throw new Error("cursor write lost"); }
+        return super.updateTask(id, patch);
+      }
+    }
+
+    test("a driver-staffed leaf is not visited or asked again", async () => {
+      const store = new FlakyCursorStore();
+      const env = setup(scope("foreman", "a", [leaf("a", "foreman", "end")]), [], store);
+      const id = await env.start();
+      await expect(env.go(id)).rejects.toThrow("cursor write lost");
+      expect((await store.getTask(id))!.cursor).toEqual({ scope: [], stage: "a", phase: "enter", gate: 0 });
+      const task = await env.go(id);
+      expect(task.status).toBe("done");
+      expect(task.result).toBe("output of a");
+      expect(await env.visits(id)).toEqual([{ scope: "", stage: "a", n: 1 }]);
+      expect(env.channel.calls.filter((c) => c.purpose === "stage")).toHaveLength(1);
+      expect(await env.events(id, "stage.entered")).toHaveLength(1);
+    });
+
+    test("a child-run leaf is not visited or asked again, and the driver still has the child's result", async () => {
+      const store = new FlakyCursorStore();
+      const root = scope("foreman", "a", [leaf("a", "dev", "end")]);
+      const env = setup(root, ["dev"], store);
+      const id = await env.start();
+      await expect(env.go(id)).rejects.toThrow("cursor write lost");
+      const task = await env.go(id);
+      expect(task.status).toBe("done");
+      expect(await env.visits(id)).toEqual([{ scope: "", stage: "a", n: 1 }]);
+      expect(env.channel.calls.filter((c) => c.purpose === "stage")).toHaveLength(1);
+      expect(env.channel.calls.filter((c) => c.purpose === "brief")).toHaveLength(1);
+      const foreman = await env.runs.runFor(id, [], "foreman");
+      const inbox = (await store.getRun(foreman.id))!.inbox;
+      expect(inbox).toContain(childResult(stagesOf(root, "a"), "output of a"));
+    });
   });
 });
