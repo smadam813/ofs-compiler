@@ -1,0 +1,19 @@
+{
+  "name": "@ofsc/agent",
+  "version": "0.0.0",
+  "type": "module",
+  "bin": {
+    "ofs-agent": "dist/main.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.347",
+    "@ofsc/shared": "*",
+    "ws": "8.23.2"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2"
+  }
+}

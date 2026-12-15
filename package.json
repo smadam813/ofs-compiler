@@ -6,7 +6,7 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "tsc -b packages/shared packages/compiler",
+    "build": "tsc -b packages/shared packages/compiler packages/control packages/agent",
     "test": "vitest run"
   },
   "engines": {
