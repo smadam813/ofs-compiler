@@ -1,0 +1,55 @@
+import { expect, test } from "vitest";
+import { Diagnostics } from "../src/diagnostics.js";
+import { loadFactoryTree } from "../src/load/tree.js";
+import { resolveBlueprint } from "../src/resolve/blueprint.js";
+import { resolveFactory } from "../src/resolve/index.js";
+import { MINIMAL, writeTree } from "./helpers.js";
+
+const tree = (files: Record<string, string | null>) => loadFactoryTree(writeTree(files), new Diagnostics());
+
+test("blueprint is normalised", () => {
+  const t = tree({
+    "workers/dev/worker.md": "---\n---\nDev\n", "stages/build.md": "Build it.\n",
+    "factory.yaml": MINIMAL["factory.yaml"] + `blueprint:
+  worker: foreman
+  start: { to: plan }
+  stages:
+    plan:
+      worker: foreman
+      displayName: Plan
+      outputs: A plan.
+      prompt: Make a plan.
+      gates:
+        signoff: { prompt: Approve?, outputs: yes or no }
+        second: { when: It is risky., prompt: Sure?, outputs: yes or no }
+      to:
+        - { stage: work, when: Approved. }
+        - { stage: end, when: Rejected. }
+    work:
+      worker: dev
+      start: { to: build }
+      stages:
+        build: { worker: dev, inputs: The plan., prompt: { file: stages/build.md }, to: end }
+      to: end
+` });
+  const bp = resolveBlueprint(t)!;
+  expect(bp.worker).toBe("foreman"); expect(bp.start).toEqual([{ stage: "plan" }]);
+  expect(bp.stages.plan).toEqual({ kind: "leaf", name: "plan", displayName: "Plan", worker: "foreman", outputs: "A plan.", prompt: "Make a plan.",
+    gates: [{ name: "signoff", prompt: "Approve?", outputs: "yes or no" }, { name: "second", when: "It is risky.", prompt: "Sure?", outputs: "yes or no" }],
+    to: [{ stage: "work", when: "Approved." }, { stage: "end", when: "Rejected." }] });
+  const work = bp.stages.work; expect(work.kind).toBe("scope"); expect(work.to).toEqual([{ stage: "end" }]);
+  if (work.kind === "scope") expect(work.scope.stages.build).toMatchObject({ kind: "leaf", worker: "dev", inputs: "The plan.", prompt: "Build it.\n", gates: [], to: [{ stage: "end" }] });
+});
+test("no blueprint resolves to null", () => expect(resolveBlueprint(tree({}))).toBeNull());
+test("the resolved factory", () => {
+  const f = resolveFactory(tree({
+    "factory.yaml": 'schemaVersion: "0.2.0"\nname: mini\ndescription: Demo\nrepositories:\n  - { owner: acme, name: app }\n  - { owner: acme, name: docs, deferred: true }\nsecrets: [B, A]\nintegrations:\n  - { type: slack }\nworkerDefaults:\n  harness: { type: claude-code, model: m, auth: { source: secret, secretName: KEY } }\n  secrets: [C]\n',
+    "automations/nightly/automation.md": "---\ntriggers:\n  - { provider: github, event: push }\n---\nGo\n",
+    "webhooks/sentry.yaml": "secretName: S\n",
+  }));
+  expect(f).toMatchObject({ resolvedModelVersion: 1, specVersion: "0.2.0", name: "mini", description: "Demo", foreman: "foreman", blueprint: null, cloudProviders: null, warnings: [],
+    repositories: [{ owner: "acme", name: "app", codeForge: "github", deferred: false }, { owner: "acme", name: "docs", codeForge: "github", deferred: true }],
+    secretNames: ["A", "B", "C", "KEY"],
+    declared: { automations: ["nightly"], webhooks: ["sentry"], scorers: [], benchmarks: [], integrations: ["slack"] } });
+  expect(JSON.parse(JSON.stringify(f))).toEqual(f);   // plain JSON, no undefined-vs-missing surprises
+});
