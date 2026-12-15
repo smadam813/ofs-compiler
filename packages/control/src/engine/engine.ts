@@ -113,10 +113,11 @@ export class Engine {
         await this.store.updateGate(gate.id, { status: "closed" });
         await this.store.appendEvent(id, "gate.closed", { gateId: gate.id });
       }
-      // A visit with an output and no edge reads to the walker as a pass interrupted before the cursor moved; mark it left.
+      // The visit being left is closed. With an output and no edge it would read to the walker as a pass interrupted before the
+      // cursor moved; with neither it would be reused, brief included, on the next entry to the stage.
       const key = scopeKey(cursor.scope);
       const left = (await this.store.listVisits(id)).filter((v) => v.scopeKey === key && v.stage === cursor.stage).at(-1);
-      if (left && left.output !== null && left.edge === null) await this.store.updateVisit(left.id, { edge: "routed" });
+      if (left && left.edge === null) await this.store.updateVisit(left.id, { edge: "routed" });
 
       const d = driverOf(model, cursor.scope);
       await runs.note(await runs.runFor(id, d.scope, d.worker), routedNote(stage));

@@ -170,6 +170,30 @@ describe("Engine", () => {
     expect(e.channel.calls.some((c) => c.purpose === "gate_answer")).toBe(false);
   });
 
+  test("route away from a stage that failed before its output: the next entry to it is a new visit with a fresh brief", async () => {
+    // pick -> implement -> end; implement is the engineer's, briefed by the foreman.
+    const e = env(scope("foreman", "pick", [leaf("pick", "foreman", "implement"), leaf("implement", "engineer", "end")]), ["engineer"]);
+    e.channel.on("brief", "implement", "BRIEF-1", "BRIEF-2");
+    e.channel.on("stage", "implement", { fail: "error", message: "boom" }, { fail: "error", message: "boom" });
+    const t = await e.engine.submit("p");
+    await e.engine.idle();
+    expect((await e.store.getTask(t.id))!.status).toBe("failed");
+
+    await e.engine.route(t.id, "pick");
+    const first = (await e.store.listVisits(t.id)).find((v) => v.stage === "implement")!;
+    expect(first).toMatchObject({ output: null, edge: "routed" });
+    await e.engine.idle();
+    expect((await e.store.getTask(t.id))!.status).toBe("done");
+    expect(await e.visits(t.id)).toEqual([
+      { scope: "", stage: "pick", n: 1 }, { scope: "", stage: "implement", n: 1 },
+      { scope: "", stage: "pick", n: 2 }, { scope: "", stage: "implement", n: 2 },
+    ]);
+    expect(e.channel.calls.filter((c) => c.purpose === "brief" && c.stage === "implement")).toHaveLength(2);
+    const last = e.channel.calls.filter((c) => c.purpose === "stage" && c.stage === "implement").at(-1)!;
+    expect(last.prompt).toContain("BRIEF-2");
+    expect(last.prompt).not.toContain("BRIEF-1");
+  });
+
   test("retry continues a failed task at the same stage", async () => {
     const e = env();
     e.channel.on("stage", "a", { fail: "error", message: "boom" }, { fail: "error", message: "boom" });

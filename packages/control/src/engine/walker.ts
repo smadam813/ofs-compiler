@@ -218,14 +218,14 @@ async function briefFor(p: Pass, driver: Run, visit: Visit, stage: ResolvedLeafS
   return text;
 }
 
-/** Reuses the stage's latest visit while it has no output; otherwise checks both limits and creates the next one, or blocks the task. */
+/** Reuses the stage's latest visit while it has neither output nor edge (a route closes a visit with an edge); otherwise checks both limits and creates the next one, or blocks the task. */
 async function findOrCreateVisit(p: Pass, scope: string[], stage: string): Promise<Visit | null> {
   const { store, limits } = p.deps;
   const key = scopeKey(scope);
   const all = await store.listVisits(p.taskId);
   const mine = all.filter((v) => v.scopeKey === key && v.stage === stage);
   const latest = mine[mine.length - 1];
-  if (latest && latest.output === null) return latest;
+  if (latest && latest.output === null && latest.edge === null) return latest;
 
   const where = scope.length ? `stage ${stage} in scope ${key}` : `stage ${stage}`;
   if (mine.length >= limits.visitsPerStage) {
