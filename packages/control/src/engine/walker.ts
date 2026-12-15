@@ -193,7 +193,8 @@ async function chooseEdge(p: Pass, cursor: Cursor, edges: ResolvedEdge[]): Promi
     purpose: "transition", stage: cursor.stage, prompt: transitionQuestion(cursor.stage, edges),
     schema: transitionSchema(edges), check: (v) => asTransition(v, edges),
   }, p.signal);
-  return value;
+  // The reason is the model's own text, stored in the event log and possibly in the task's status.
+  return { target: value.target, reason: p.deps.runs.redactorFor(driver)(value.reason) };
 }
 
 /** The nested scope reached end: its driver reports the wrapper's outputs, which go to the parent driver. */

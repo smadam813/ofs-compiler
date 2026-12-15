@@ -70,7 +70,7 @@ export class RunService {
   async ask<T = undefined>(run: Run, q: Question<T>, signal: AbortSignal): Promise<{ text: string; value: T }> {
     const { store, driver, channel, limits, model } = this.deps;
     if (q.schema && !q.check) throw new Error(`question ${q.purpose}/${q.stage} has a schema but no check`);
-    const redact = redactor(this.sandboxEnv(run), this.secretNames(run));
+    const redact = this.redactorFor(run);
     const failed = (message: string): TurnFailed => new TurnFailed(redact(message));
     const blocked = (message: string): TurnBlocked => new TurnBlocked(redact(message));
     let last: Failure = { kind: "error", message: "no attempt was made", sessionId: null };
@@ -175,6 +175,11 @@ export class RunService {
       last = { kind: outcome.kind, message: outcome.message, sessionId: outcome.sessionId };
     }
     throw failed(`${run.worker} failed at stage ${q.stage}: ${last.message}`);
+  }
+
+  /** Replaces the values of this run's secrets in a text the run's model wrote, before the text is stored or reported. */
+  redactorFor(run: Run): (text: string) => string {
+    return redactor(this.sandboxEnv(run), this.secretNames(run));
   }
 
   sandboxEnv(run: Run): Record<string, string> {

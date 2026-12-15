@@ -25,12 +25,12 @@ export const nested = (name: string, inner: ResolvedScope, to: ResolvedEdge[] | 
 });
 
 /** Store, driver, channel, RunService and WalkerDeps for one factory, plus helpers to start and walk a task. */
-export function setup(blueprint: ResolvedScope | null, workers: string[] = [], store: Store = new MemoryStore()) {
+export function setup(blueprint: ResolvedScope | null, workers: string[] = [], store: Store = new MemoryStore(), secrets: Record<string, string> = {}) {
   const model = toModel(factoryOf(blueprint, workers));
   const driver = new MemorySandboxDriver();
   const channel = new ScriptedChannel();
   const runs = new RunService({
-    store, driver, channel, secrets: new EnvSecretProvider({}), model,
+    store, driver, channel, secrets: new EnvSecretProvider(secrets), model,
     target: { controlUrl: "ws://control:7879" }, limits: LIMITS,
   });
   const deps: WalkerDeps = { store, runs, model, limits: LIMITS };
