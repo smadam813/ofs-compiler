@@ -1,0 +1,198 @@
+import { randomBytes } from "node:crypto";
+import type { ComposeTarget, TurnEvent } from "@ofsc/shared";
+import type { AgentChannel, TurnOutcome, TurnPurpose } from "./agents/channel.js";
+import { SetupError } from "./agents/channel.js";
+import type { Limits } from "./config.js";
+import type { FactoryModel } from "./model.js";
+import { scopeKey } from "./records.js";
+import type { Run } from "./records.js";
+import { sandboxName } from "./sandbox/driver.js";
+import type { SandboxDriver } from "./sandbox/driver.js";
+import type { SecretProvider } from "./secrets.js";
+import type { Store } from "./store/store.js";
+
+/** The task becomes failed. */
+export class TurnFailed extends Error { constructor(message: string) { super(message); this.name = "TurnFailed"; } }
+/** The task becomes blocked. */
+export class TurnBlocked extends Error { constructor(message: string) { super(message); this.name = "TurnBlocked"; } }
+export class TurnCancelled extends Error { constructor(message = "turn cancelled") { super(message); this.name = "TurnCancelled"; } }
+
+export interface Question<T> {
+  purpose: TurnPurpose;
+  stage: string;
+  prompt: string;
+  schema?: Record<string, unknown>;
+  /** Returns the value taken from a structured answer, or null when the answer is not acceptable. */
+  check?: (structured: unknown) => T | null;
+}
+
+export interface RunServiceDeps {
+  store: Store;
+  driver: SandboxDriver;
+  channel: AgentChannel;
+  secrets: SecretProvider;
+  model: FactoryModel;
+  target: Pick<ComposeTarget, "controlUrl">;
+  limits: Limits;
+}
+
+const EVENT_TEXT_LIMIT = 4000;
+const ATTEMPTS = 2;
+
+interface Failure { kind: string; message: string; sessionId: string | null }
+
+export class RunService {
+  constructor(private readonly deps: RunServiceDeps) {}
+
+  runFor(taskId: number, scope: string[], worker: string): Promise<Run> {
+    return this.deps.store.getOrCreateRun(taskId, scopeKey(scope), worker, () => randomBytes(32).toString("hex"));
+  }
+
+  async note(run: Run, text: string): Promise<void> {
+    const current = (await this.deps.store.getRun(run.id)) ?? run;
+    await this.deps.store.updateRun(run.id, { inbox: [...current.inbox, text] });
+  }
+
+  async ask<T = undefined>(run: Run, q: Question<T>, signal: AbortSignal): Promise<{ text: string; value: T }> {
+    const { store, driver, channel, limits, model } = this.deps;
+    let last: Failure = { kind: "error", message: "no attempt was made", sessionId: null };
+
+    for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+      if (signal.aborted) throw new TurnCancelled();
+      const current = (await store.getRun(run.id)) ?? run;
+      const log = this.eventLog(current);
+      await log.append("turn.started", { runId: current.id, worker: current.worker, purpose: q.purpose, stage: q.stage, attempt });
+
+      const finish = async (data: Record<string, unknown>): Promise<void> => {
+        await log.flush();
+        await store.appendEvent(current.taskId, "turn.finished", { runId: current.id, ...data });
+      };
+
+      // 1. a running, ready sandbox
+      try {
+        const worker = model.factory.workers[current.worker];
+        const runner = worker && model.factory.runners[worker.runner];
+        if (!worker || !runner) throw new TurnFailed(`worker ${current.worker} has no known runner`);
+        await driver.ensure({ name: sandboxName(current.taskId, current.id), runner, env: this.sandboxEnv(current) });
+        await channel.waitReady(current, limits.readyTimeoutMs);
+      } catch (e) {
+        if (signal.aborted) { await finish({ ok: false, kind: "cancelled", message: "cancelled" }); throw new TurnCancelled(); }
+        if (e instanceof SetupError) {
+          last = { kind: "setup", message: `setup step ${e.step} failed: ${e.message}`, sessionId: null };
+          await finish({ ok: false, kind: "setup", message: last.message });
+          continue;
+        }
+        throw e;
+      }
+      if (signal.aborted) { await finish({ ok: false, kind: "cancelled", message: "cancelled" }); throw new TurnCancelled(); }
+
+      // 2. one turn, with a time limit
+      const sent = current.inbox.length;
+      const prompt = [...current.inbox, q.prompt].join("\n\n");
+      const own = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => { timedOut = true; own.abort(); }, limits.turnTimeoutMs);
+      const onCallerAbort = (): void => own.abort();
+      signal.addEventListener("abort", onCallerAbort, { once: true });
+      let outcome: TurnOutcome;
+      try {
+        outcome = await channel.turn(
+          current,
+          { purpose: q.purpose, stage: q.stage, prompt, sessionId: current.sessionId, schema: q.schema ?? null, maxTurns: limits.harnessTurns },
+          (e) => log.event(e),
+          own.signal,
+        );
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onCallerAbort);
+      }
+
+      if (signal.aborted) { await finish({ ok: false, kind: "cancelled", message: "cancelled" }); throw new TurnCancelled(); }
+      if (timedOut) {
+        const message = `a turn of ${current.worker} at stage ${q.stage} passed the time limit of ${Math.round(limits.turnTimeoutMs / 60_000)} minutes (OFS_TURN_TIMEOUT_MINUTES)`;
+        await finish({ ok: false, kind: "timeout", message });
+        throw new TurnBlocked(message);
+      }
+
+      if (outcome.ok) {
+        let value: T = undefined as T;
+        let acceptable = true;
+        if (q.schema && q.check) {
+          const checked = q.check(outcome.structured);
+          if (checked === null) acceptable = false; else value = checked;
+        }
+        if (acceptable) {
+          await this.settleInbox(current.id, sent, outcome.sessionId);
+          await finish({ ok: true });
+          return { text: outcome.text, value };
+        }
+        await store.updateRun(current.id, { sessionId: outcome.sessionId });
+        last = { kind: "error", message: "no valid structured answer", sessionId: outcome.sessionId };
+        await finish({ ok: false, kind: "error", message: last.message });
+        continue;
+      }
+
+      if (outcome.sessionId) await store.updateRun(current.id, { sessionId: outcome.sessionId });
+      await finish({ ok: false, kind: outcome.kind, message: outcome.message });
+      if (outcome.kind === "cancelled") throw new TurnCancelled();
+      if (outcome.kind === "max_turns") {
+        throw new TurnBlocked(`${current.worker} used all ${limits.harnessTurns} harness turns at stage ${q.stage} (OFS_MAX_HARNESS_TURNS)`);
+      }
+      if (outcome.kind === "timeout") {
+        throw new TurnBlocked(`a turn of ${current.worker} at stage ${q.stage} timed out: ${outcome.message}`);
+      }
+      last = { kind: outcome.kind, message: outcome.message, sessionId: outcome.sessionId };
+    }
+    throw new TurnFailed(`${run.worker} failed at stage ${q.stage}: ${last.message}`);
+  }
+
+  sandboxEnv(run: Run): Record<string, string> {
+    const { secrets, model, target } = this.deps;
+    const worker = model.factory.workers[run.worker];
+    const env: Record<string, string> = {
+      OFS_CONTROL_URL: target.controlUrl,
+      OFS_RUN_TOKEN: run.token,
+    };
+    const put = (name: string, value: string | undefined): void => { if (value !== undefined) env[name] = value; };
+    put("OFS_MODEL_BASE_URL", secrets.get("OFS_MODEL_BASE_URL"));
+    const auth = worker?.harness.auth;
+    put("OFS_MODEL_API_KEY", auth?.source === "secret" ? secrets.get(auth.secretName) : secrets.get("OFS_MODEL_API_KEY"));
+    put("GITHUB_TOKEN", secrets.get("GITHUB_TOKEN"));
+    for (const name of worker?.secrets ?? []) put(name, secrets.get(name));
+    return env;
+  }
+
+  async stopAll(taskId: number): Promise<void> {
+    for (const r of await this.deps.store.listRuns(taskId)) await this.deps.driver.stop(sandboxName(taskId, r.id));
+  }
+
+  async destroyAll(taskId: number): Promise<void> {
+    for (const r of await this.deps.store.listRuns(taskId)) await this.deps.driver.destroy(sandboxName(taskId, r.id));
+  }
+
+  /** Sandboxes first, then volumes. */
+  async deleteAll(taskId: number): Promise<void> {
+    await this.destroyAll(taskId);
+    for (const r of await this.deps.store.listRuns(taskId)) await this.deps.driver.deleteVolume(sandboxName(taskId, r.id));
+  }
+
+  /** Stores the session id and drops the notes that were sent, keeping any that arrived during the turn. */
+  private async settleInbox(runId: number, sent: number, sessionId: string): Promise<void> {
+    const fresh = await this.deps.store.getRun(runId);
+    await this.deps.store.updateRun(runId, { sessionId, inbox: fresh ? fresh.inbox.slice(sent) : [] });
+  }
+
+  /** Appends events in order; stream events are queued so the log keeps the order they arrived in. */
+  private eventLog(run: Run): { append(type: string, data: Record<string, unknown>): Promise<void>; event(e: TurnEvent): void; flush(): Promise<void> } {
+    let chain: Promise<unknown> = Promise.resolve();
+    const append = (type: string, data: Record<string, unknown>): Promise<void> => {
+      chain = chain.then(() => this.deps.store.appendEvent(run.taskId, type, data)).catch(() => undefined);
+      return chain as Promise<void>;
+    };
+    return {
+      append,
+      event: (e) => { void append("turn.event", { runId: run.id, kind: e.kind, text: e.text.slice(0, EVENT_TEXT_LIMIT) }); },
+      flush: () => chain as Promise<void>,
+    };
+  }
+}

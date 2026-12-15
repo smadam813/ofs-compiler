@@ -29,3 +29,87 @@ export function leaf(name: string, worker: string, to: ResolvedEdge[] | string, 
     ...extra,
   };
 }
+
+import type { TurnEvent } from "@ofsc/shared";
+import { SetupError } from "../src/agents/channel.js";
+import type { AgentChannel, TurnOutcome, TurnPurpose, TurnRequest } from "../src/agents/channel.js";
+import type { Run } from "../src/records.js";
+
+export interface ScriptedCall {
+  runId: number; worker: string; purpose: TurnPurpose; stage: string; prompt: string;
+  sessionId: string | null; schema: Record<string, unknown> | null;
+}
+type Reply = unknown;
+
+/**
+ * A channel that answers from a script. Queued replies for a purpose and stage are consumed in order, then the defaults apply.
+ * A reply is a string (text), a plain object (structured answer), { fail: kind, message? } (a failed outcome),
+ * or a function (call) => reply | Promise<reply>.
+ */
+export class ScriptedChannel implements AgentChannel {
+  calls: ScriptedCall[] = [];
+  private queues = new Map<string, Reply[]>();
+  private readyFailures = new Map<string, SetupError[]>();
+
+  on(purpose: TurnPurpose, stage: string, ...replies: Reply[]): this {
+    const key = `${purpose}\u0000${stage}`;
+    this.queues.set(key, [...(this.queues.get(key) ?? []), ...replies]);
+    return this;
+  }
+
+  failReady(worker: string, error: SetupError): this {
+    this.readyFailures.set(worker, [...(this.readyFailures.get(worker) ?? []), error]);
+    return this;
+  }
+
+  async waitReady(run: Run, _timeoutMs: number): Promise<void> {
+    const q = this.readyFailures.get(run.worker);
+    const err = q?.shift();
+    if (err) throw err;
+  }
+
+  async turn(run: Run, req: TurnRequest, onEvent: (e: TurnEvent) => void, signal: AbortSignal): Promise<TurnOutcome> {
+    const call: ScriptedCall = {
+      runId: run.id, worker: run.worker, purpose: req.purpose, stage: req.stage,
+      prompt: req.prompt, sessionId: req.sessionId, schema: req.schema,
+    };
+    this.calls.push(call);
+    const queued = this.queues.get(`${req.purpose}\u0000${req.stage}`)?.shift();
+    let reply: Reply = queued !== undefined ? queued : this.defaultFor(req);
+    const sessionId = `s-${run.id}`;
+
+    const settle = async (): Promise<TurnOutcome> => {
+      if (typeof reply === "function") reply = await (reply as (c: ScriptedCall) => unknown)(call);
+      if (signal.aborted) return { ok: false, sessionId: null, kind: "cancelled", message: "cancelled" };
+      if (typeof reply === "string") {
+        onEvent({ kind: "text", text: reply });
+        return { ok: true, sessionId, text: reply, structured: null };
+      }
+      const obj = reply as Record<string, unknown>;
+      if ("fail" in obj && typeof obj.fail === "string") {
+        return {
+          ok: false, sessionId, kind: obj.fail as Extract<TurnOutcome, { ok: false }>["kind"],
+          message: typeof obj.message === "string" ? obj.message : obj.fail,
+        };
+      }
+      return { ok: true, sessionId, text: "", structured: obj };
+    };
+
+    if (signal.aborted) return { ok: false, sessionId: null, kind: "cancelled", message: "cancelled" };
+    const aborted = new Promise<TurnOutcome>((resolve) => {
+      signal.addEventListener("abort", () => resolve({ ok: false, sessionId: null, kind: "cancelled", message: "cancelled" }), { once: true });
+    });
+    return Promise.race([settle(), aborted]);
+  }
+
+  private defaultFor(req: TurnRequest): Reply {
+    switch (req.purpose) {
+      case "stage": return `output of ${req.stage}`;
+      case "brief": return `brief for ${req.stage}`;
+      case "scope_report": return `report of ${req.stage}`;
+      case "gate_when": return { applies: true, reason: "r" };
+      case "gate_answer": return { satisfied: true, followUp: "" };
+      case "transition": throw new Error(`unscripted transition turn for stage ${req.stage}`);
+    }
+  }
+}
