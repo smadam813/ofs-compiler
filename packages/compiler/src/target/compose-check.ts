@@ -1,3 +1,4 @@
+import { checkoutDir } from "@ofsc/shared";
 import type { ResolvedFactory, ResolvedRunner } from "@ofsc/shared";
 import type { Diagnostics } from "../diagnostics.js";
 import { slug } from "./names.js";
@@ -12,6 +13,8 @@ const runnerFile = (name: string): string => `runners/${name}.yaml`;
 const list = (names: string[]): string => names.join(", ");
 /** An emitted identifier (image name component, service and directory name). */
 const IDENTIFIER = /^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$/;
+/** The OFS_ names a factory may use: they configure the model, not the runtime. */
+const MODEL_SECRETS = ["OFS_MODEL_BASE_URL", "OFS_MODEL_API_KEY"];
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** The characters a Docker image reference can hold; anything else would change the meaning of the Dockerfile's FROM line. */
 const IMAGE_REF = /^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/;
@@ -70,6 +73,19 @@ export function checkComposeTarget(f: ResolvedFactory, diags: Diagnostics): void
   const badSecrets = f.secretNames.filter((s) => !ENV_NAME.test(s));
   if (badSecrets.length > 0) {
     diags.error("OFS211", "factory.yaml", `Secret names must be valid environment variable names ([A-Za-z_][A-Za-z0-9_]*); found: ${badSecrets.map((s) => JSON.stringify(s)).join(", ")}.`);
+  }
+  const runtimeOwned = [...new Set([...f.secretNames, ...workers.flatMap((w) => (w.harness.auth.source === "secret" ? [w.harness.auth.secretName] : []))])]
+    .filter((s) => s.startsWith("OFS_") && !MODEL_SECRETS.includes(s)).sort();
+  if (runtimeOwned.length > 0) {
+    diags.error("OFS213", "factory.yaml", `Secret names starting with OFS_ belong to the runtime (only ${MODEL_SECRETS.join(" and ")} may be used); found: ${list(runtimeOwned)}.`);
+  }
+  const byDir = new Map<string, string[]>();
+  for (const r of f.repositories) {
+    const dir = checkoutDir(r, f.repositories);
+    byDir.set(dir, [...(byDir.get(dir) ?? []), `${r.owner}/${r.name}`]);
+  }
+  for (const [dir, repos] of byDir) {
+    if (repos.length > 1) diags.error("OFS214", "factory.yaml", `Repositories ${list(repos)} would all be checked out into the folder "${dir}".`);
   }
   for (const r of usedRunners) {
     if (r.image !== undefined && !IMAGE_REF.test(r.image)) {
