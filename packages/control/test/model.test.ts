@@ -45,7 +45,7 @@ describe("model", () => {
   test("loadEmitted reads both files", () => {
     const dir = mkdtempSync(join(tmpdir(), "ofs-"));
     writeFileSync(join(dir, "factory.resolved.json"), JSON.stringify(factoryOf(blueprint, ["engineer", "reviewer"])));
-    const target = { target: "compose", project: "p", network: "p", controlUrl: "ws://control:7879", runnerImages: {} };
+    const target = { target: "compose", project: "p", network: "p", controlUrl: "ws://control:7879", runnerImages: { r: "img" } };
     writeFileSync(join(dir, "compose.target.json"), JSON.stringify(target));
     const out = loadEmitted(dir);
     expect(out.target).toEqual(target);
@@ -62,5 +62,26 @@ describe("model", () => {
     expect(() => loadEmitted(dir)).toThrow(/compose\.target\.json/);
     writeFileSync(join(dir, "compose.target.json"), "{");
     expect(() => loadEmitted(dir)).toThrow(/compose\.target\.json/);
+  });
+
+  const GOOD_TARGET = { target: "compose", project: "p", network: "p", controlUrl: "ws://control:7879", runnerImages: { r: "img" } };
+  function dirWithTarget(target: unknown): string {
+    const dir = mkdtempSync(join(tmpdir(), "ofs-"));
+    writeFileSync(join(dir, "factory.resolved.json"), JSON.stringify(factoryOf(null)));
+    writeFileSync(join(dir, "compose.target.json"), JSON.stringify(target));
+    return dir;
+  }
+  test("loadEmitted accepts a good compose target", () => {
+    expect(loadEmitted(dirWithTarget(GOOD_TARGET)).target).toEqual(GOOD_TARGET);
+  });
+  test.each([
+    [{ target: "azure" }, "target"],
+    [{ project: "" }, "project"],
+    [{ network: 5 }, "network"],
+    [{ controlUrl: "http://control:7879" }, "controlUrl"],
+    [{ runnerImages: { r: "" } }, "runnerImages"],
+    [{ runnerImages: {} }, "runner \"r\""],
+  ])("loadEmitted refuses a compose target with a bad %o", (patch, named) => {
+    expect(() => loadEmitted(dirWithTarget({ ...GOOD_TARGET, ...patch }))).toThrow(new RegExp(`compose\\.target\\.json.*${named}`));
   });
 });

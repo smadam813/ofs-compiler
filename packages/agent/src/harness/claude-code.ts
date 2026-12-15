@@ -102,6 +102,8 @@ function describeError(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+const noSessionId: HarnessResult = { ok: false, sessionId: null, kind: "error", message: "the harness reported success without a session id" };
+
 export function createClaudeCode(ctx: HarnessContext, queryFn: QueryFn = query): Harness {
   return {
     async runTurn(turn, onEvent): Promise<HarnessResult> {
@@ -123,12 +125,14 @@ export function createClaudeCode(ctx: HarnessContext, queryFn: QueryFn = query):
                 return { ok: false, sessionId, kind: "error", message: String(m.result ?? "") || "the harness reported an error with no text" };
               }
               if (turn.schema === null) {
-                return { ok: true, sessionId: sessionId ?? "", text: String(m.result ?? ""), structured: null };
+                if (sessionId === null) return noSessionId;
+              return { ok: true, sessionId, text: String(m.result ?? ""), structured: null };
               }
               if (m.structured_output === undefined || m.structured_output === null) {
                 return { ok: false, sessionId, kind: "error", message: "no structured answer" };
               }
-              return { ok: true, sessionId: sessionId ?? "", text: String(m.result ?? ""), structured: m.structured_output };
+              if (sessionId === null) return noSessionId;
+              return { ok: true, sessionId, text: String(m.result ?? ""), structured: m.structured_output };
             }
             if (m.subtype === "error_max_turns") {
               return { ok: false, sessionId, kind: "max_turns", message: failureMessage(m) };

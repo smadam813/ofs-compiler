@@ -208,3 +208,10 @@ describe("createHarness", () => {
     }
   });
 });
+
+describe("a result without a session id", () => {
+  test("success with no session id is a failed turn", async () => {
+    const { result } = await run([msg({ type: "result", subtype: "success", result: "ok" })]);
+    expect(result).toEqual({ ok: false, sessionId: null, kind: "error", message: "the harness reported success without a session id" });
+  });
+});
