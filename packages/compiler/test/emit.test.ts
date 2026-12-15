@@ -2,8 +2,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import YAML from "yaml";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { Diagnostics } from "../src/diagnostics.js";
+import { AGENT_NODE_IMAGE, GITHUB_CLI_SHA256 } from "../src/emit/runner-dockerfile.js";
 import { renderControlDockerfile } from "../src/emit/control-dockerfile.js";
 import { RUNTIME_FILES } from "../src/emit/runtime.js";
 import { checkOutDir, emitCompose, renderComposeTarget, renderComposeYaml, renderEnvExample, renderRunnerDockerfile, renderWrapper } from "../src/emit/index.js";
@@ -41,7 +42,7 @@ test("compose.yaml", () => {
   expect(c.services.control.env_file).toEqual([".env"]);
   expect(c.services.control.volumes).toEqual(["/var/run/docker.sock:/var/run/docker.sock", "./factory.resolved.json:/ofs/factory.resolved.json:ro", "./workers:/ofs/workers:ro", "./compose.target.json:/ofs/compose.target.json:ro"]);
   expect(c.services.postgres.image).toBe("postgres:17");
-  expect(c.services["runner-node-22"]).toMatchObject({ image: "ofs-my-factory-runner-node-22", build: { context: "./runners/node-22" }, profiles: ["runners"] });
+  expect(c.services["runner-node-22"]).toMatchObject({ image: "ofs-my-factory-runner-node-22", build: { context: "./runners/node-22", additional_contexts: { runtime: "./runtime" } }, profiles: ["runners"] });
   for (const [k, s] of Object.entries<any>(c.services)) if (k.startsWith("runner-")) expect(s.networks).toEqual(["ofs"]);
 });
 test("postgres is on the db network only, with credentials and a health check", () => {
@@ -81,10 +82,10 @@ test("only runners in use get an image; no default when every worker has a runne
 });
 test("runner Dockerfile", () => {
   const df = renderRunnerDockerfile({ name: "lx", os: "linux", arch: "aarch64", image: "node:22-bookworm", setupCommands: [], computerUse: false });
-  expect(df.split("\n")[0]).toBe("FROM --platform=linux/arm64 node:22-bookworm");
+  expect(df).toContain("\nFROM --platform=linux/arm64 node:22-bookworm\n");
   expect(df).toMatch(/apt-get install[^\n]*\bgit\b/); expect(df).toContain("/usr/local/bin/gh");
-  expect(df).toMatch(/useradd[^\n]*\bofs\b/); expect(df.trimEnd().split("\n").at(-1)).toBe("USER ofs");
-  expect(renderRunnerDockerfile({ name: "d", os: "linux", image: "debian:bookworm", setupCommands: [], computerUse: false }).split("\n")[0]).toBe("FROM debian:bookworm");
+  expect(df).toMatch(/useradd[^\n]*\bofs\b/); expect(df.trimEnd().split("\n").at(-3)).toBe("USER ofs");
+  expect(renderRunnerDockerfile({ name: "d", os: "linux", image: "debian:bookworm", setupCommands: [], computerUse: false }).split("\n").filter((l) => l.startsWith("FROM "))).toEqual([`FROM ${AGENT_NODE_IMAGE} AS agent`, "FROM debian:bookworm"]);
 });
 test(".env.example", () => expect(renderEnvExample(resolved({ "factory.yaml": MINIMAL["factory.yaml"] + "secrets: [ZED, ALPHA]\n" })).split("\n").filter((l) => l && !l.startsWith("#")))
   .toEqual(["OFS_MODEL_BASE_URL=", "OFS_MODEL_API_KEY=", "GITHUB_TOKEN=", "ALPHA=", "ZED="]));
@@ -198,4 +199,31 @@ test("the control service has a health check that asks its own API", () => {
 test("the README no longer says the runtime is missing, and says how to remove volumes", () => {
   const readme = readFileSync(join(build({}), "README.md"), "utf8");
   expect(readme).not.toContain("supplied by the build"); expect(readme).toContain("docker volume ls -q --filter label=ofs.project=ofs-");
+});
+
+describe("runner image starts the agent", () => {
+  const d = renderRunnerDockerfile({ name: "u", os: "linux", image: "ubuntu:24.04", arch: "aarch64", setupCommands: [], computerUse: false });
+  test("the agent is installed in its own stage, for the runner's platform", () => {
+    expect(d.startsWith("FROM --platform=linux/arm64 node:22-bookworm-slim AS agent\n")).toBe(true);
+    expect(d).toContain("COPY --from=runtime agent/ /opt/ofs-agent/"); expect(d).toContain("npm install --omit=dev --no-audit --no-fund");
+    expect(d).toContain("FROM --platform=linux/arm64 ubuntu:24.04\n"); expect(d).toContain("COPY --from=agent /opt/ofs-agent /opt/ofs-agent");
+  });
+  test("a runner with no arch has no platform on either FROM", () => {
+    const n = renderRunnerDockerfile({ name: "u", os: "linux", image: "ubuntu:24.04", setupCommands: [], computerUse: false });
+    expect(n).not.toContain("--platform");
+  });
+  test("the image clears the base entry point and starts the agent as the ofs user", () => {
+    expect(d.trimEnd().split("\n").slice(-4)).toEqual(["WORKDIR /ofs", "USER ofs", "ENTRYPOINT []", 'CMD ["/opt/ofs-agent/node", "/opt/ofs-agent/agent.js"]']);
+  });
+  test("the final stage installs what the copied node binary links against", () => { expect(d).toMatch(/apt-get install[^\n]*\blibstdc\+\+6\b/); });
+  test("the GitHub CLI download is checked against a pinned checksum", () => {
+    for (const sum of Object.values(GITHUB_CLI_SHA256)) { expect(sum).toMatch(/^[0-9a-f]{64}$/); expect(d).toContain(sum); }
+    expect(d).toContain("sha256sum -c -"); expect(d).not.toMatch(/curl[^\n]*\|\s*tar/);
+    expect(d).toContain("ofsc: no pinned GitHub CLI checksum for architecture");
+  });
+  test("a base image without apt-get stops the build with a clear message", () => {
+    expect(d).toContain("ofsc: runner base images must be Debian or Ubuntu");
+    expect(d.indexOf("command -v apt-get")).toBeLessThan(d.indexOf("apt-get update"));
+  });
+  test("the Dockerfile says what it relies on", () => { expect(d).toContain("# Needs GNU coreutils (env -0) and bash"); });
 });

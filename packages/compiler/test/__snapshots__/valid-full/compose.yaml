@@ -48,6 +48,8 @@ services:
   runner-linux-standard:
     build:
       context: ./runners/linux-standard
+      additional_contexts:
+        runtime: ./runtime
     image: ofs-acme-engineering-runner-linux-standard
     profiles:
       - runners

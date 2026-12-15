@@ -38,7 +38,7 @@ export function renderComposeYaml(f: ResolvedFactory): string {
   for (const name of runnersInUse(f)) {
     const r = slug(name);
     services[`runner-${r}`] = {
-      build: { context: `./runners/${r}` },
+      build: { context: `./runners/${r}`, additional_contexts: { runtime: "./runtime" } },
       image: runnerImage(f, name),
       profiles: ["runners"],
       networks: ["ofs"],
