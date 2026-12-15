@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import YAML from "yaml";
 import { expect, test } from "vitest";
 import { Diagnostics } from "../src/diagnostics.js";
-import { checkOutDir, emitCompose, renderComposeYaml, renderEnvExample, renderRunnerDockerfile, renderWrapper } from "../src/emit/index.js";
+import { checkOutDir, emitCompose, renderComposeTarget, renderComposeYaml, renderEnvExample, renderRunnerDockerfile, renderWrapper } from "../src/emit/index.js";
 import { loadFactoryTree } from "../src/load/tree.js";
 import { resolveFactory } from "../src/resolve/index.js";
 import { validateSchemas } from "../src/validate/schema.js";
@@ -22,7 +22,7 @@ const build = (files: Record<string, string | null>): string => rebuildInto(mkdt
 test("the folder layout", () => {
   const out = build({ "workers/dev/worker.md": "---\nrunner: lx\n---\nDev\n", "runners/lx.yaml": "platform:\n  linux:\n    dockerImage: node:22\nsetupCommands: [corepack enable]\n",
                       "skills/notes/SKILL.md": "---\nname: notes\ndescription: n\n---\nBody\n", "skills/notes/assets/data.bin": "\u0000\u0001" });
-  expect(listFiles(out)).toEqual([".env.example", "README.md", "compose.yaml", "factory", "factory.resolved.json",
+  expect(listFiles(out)).toEqual([".env.example", "README.md", "compose.target.json", "compose.yaml", "factory", "factory.resolved.json",
     "runners/lx/Dockerfile", "runners/ofsc-default/Dockerfile",
     "workers/dev/skills/notes/SKILL.md", "workers/dev/skills/notes/assets/data.bin",
     "workers/foreman/skills/notes/SKILL.md", "workers/foreman/skills/notes/assets/data.bin"]);
@@ -35,13 +35,42 @@ test("compose.yaml", () => {
   expect(c.name).toBe("ofs-my-factory");
   expect(Object.keys(c.services).sort()).toEqual(["control", "postgres", "runner-node-22", "runner-ofsc-default"]);
   expect(c.services.control.build).toEqual({ context: "./runtime" });
-  expect(c.services.control.ports).toEqual(["127.0.0.1:7878:7878"]);
   expect(c.services.control.env_file).toEqual([".env"]);
-  expect(c.services.control.volumes).toEqual(["/var/run/docker.sock:/var/run/docker.sock", "./factory.resolved.json:/ofs/factory.resolved.json:ro", "./workers:/ofs/workers:ro"]);
-  expect(c.services.control.depends_on).toEqual(["postgres"]);
+  expect(c.services.control.volumes).toEqual(["/var/run/docker.sock:/var/run/docker.sock", "./factory.resolved.json:/ofs/factory.resolved.json:ro", "./workers:/ofs/workers:ro", "./compose.target.json:/ofs/compose.target.json:ro"]);
   expect(c.services.postgres.image).toBe("postgres:17");
   expect(c.services["runner-node-22"]).toMatchObject({ image: "ofs-my-factory-runner-node-22", build: { context: "./runners/node-22" }, profiles: ["runners"] });
-  for (const s of Object.values<any>(c.services)) expect(s.networks).toEqual(["ofs"]);
+  for (const [k, s] of Object.entries<any>(c.services)) if (k.startsWith("runner-")) expect(s.networks).toEqual(["ofs"]);
+});
+test("postgres is on the db network only, with credentials and a health check", () => {
+  const pg = YAML.parse(renderComposeYaml(resolved({}))).services.postgres;
+  expect(pg.networks).toEqual(["db"]);
+  expect(pg.environment).toEqual({ POSTGRES_USER: "ofs", POSTGRES_PASSWORD: "ofs", POSTGRES_DB: "ofs" });
+  expect(pg.healthcheck.test).toEqual(["CMD-SHELL", "pg_isready -U ofs -d ofs"]);
+});
+test("control gets the database address, both networks, and no published port", () => {
+  const c = YAML.parse(renderComposeYaml(resolved({}))).services.control;
+  expect(c.ports).toBeUndefined();
+  expect(c.networks).toEqual(["ofs", "db"]);
+  expect(c.environment.OFS_DATABASE_URL).toBe("postgres://ofs:ofs@postgres:5432/ofs");
+  expect(c.environment.OFS_FACTORY_DIR).toBe("/ofs");
+  expect(c.depends_on).toEqual({ postgres: { condition: "service_healthy" } });
+  expect(c.restart).toBe("unless-stopped");
+  expect(c.volumes).toContain("./compose.target.json:/ofs/compose.target.json:ro");
+});
+test("the sandbox network has a fixed name and the db network is internal", () => {
+  const c = YAML.parse(renderComposeYaml(resolved({ "factory.yaml": MINIMAL["factory.yaml"].replace("name: mini", "name: My Factory") })));
+  expect(c.networks.ofs).toEqual({ name: "ofs-my-factory" });
+  expect(c.networks.db).toEqual({ internal: true });
+});
+test("compose.target.json maps every runner in use to its image", () => {
+  const f = resolved({ "factory.yaml": MINIMAL["factory.yaml"].replace("name: mini", "name: My Factory"), "workers/dev/worker.md": "---\nrunner: Node.22\n---\nD\n", "runners/Node.22.yaml": "platform:\n  linux:\n    dockerImage: node:22\n" });
+  expect(renderComposeTarget(f)).toEqual({ target: "compose", project: "ofs-my-factory", network: "ofs-my-factory", controlUrl: "ws://control:7879",
+    runnerImages: { "Node.22": "ofs-my-factory-runner-node-22", "ofsc-default": "ofs-my-factory-runner-ofsc-default" } });
+});
+test("the runner image owns /ofs/run", () => {
+  const df = renderRunnerDockerfile({ name: "d", os: "linux", image: "debian:bookworm", setupCommands: [], computerUse: false });
+  expect(df).toContain("RUN mkdir -p /ofs/run && chown -R ofs /ofs");
+  expect(df).not.toContain("RUN mkdir -p /ofs && chown ofs /ofs");
 });
 test("only runners in use get an image; no default when every worker has a runner", () => {
   const c = YAML.parse(renderComposeYaml(resolved({ "factory.yaml": MINIMAL["factory.yaml"] + "  runner: lx\n", "runners/lx.yaml": "platform:\n  linux:\n    dockerImage: node:22\n", "runners/spare.yaml": "platform:\n  linux:\n    dockerImage: python:3\n" })));

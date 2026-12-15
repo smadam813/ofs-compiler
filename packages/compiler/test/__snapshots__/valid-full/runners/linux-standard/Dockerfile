@@ -13,6 +13,6 @@ RUN arch="$(dpkg --print-architecture)" \
  && chmod 0755 /usr/local/bin/gh
 
 RUN useradd --create-home ofs
-RUN mkdir -p /ofs && chown ofs /ofs
+RUN mkdir -p /ofs/run && chown -R ofs /ofs
 WORKDIR /ofs
 USER ofs

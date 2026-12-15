@@ -42,7 +42,7 @@ test("build writes nothing when there are errors", () => {
 test("build of the full fixture matches the snapshot", async () => {
   const out = join(mkdtempSync(join(tmpdir(), "o-")), "b");
   expect(errorCodes(build(FULL, out).diagnostics)).toEqual([]);
-  for (const f of ["compose.yaml", "factory.resolved.json", ".env.example", "runners/linux-standard/Dockerfile", "factory"])
+  for (const f of ["compose.yaml", "compose.target.json", "factory.resolved.json", ".env.example", "runners/linux-standard/Dockerfile", "factory"])
     await expect(readFileSync(join(out, f), "utf8")).toMatchFileSnapshot(`__snapshots__/valid-full/${f}`);
 });
 

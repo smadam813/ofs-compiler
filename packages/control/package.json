@@ -1,0 +1,21 @@
+{
+  "name": "@ofsc/control",
+  "version": "0.0.0",
+  "type": "module",
+  "bin": {
+    "ofs-control": "dist/main.js",
+    "ofs-ctl": "dist/ctl.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@ofsc/shared": "*",
+    "pg": "8.23.1",
+    "ws": "8.23.2"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "@types/ws": "8.18.2"
+  }
+}
