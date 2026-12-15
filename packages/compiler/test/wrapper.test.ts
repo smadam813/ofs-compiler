@@ -19,6 +19,7 @@ fi
 for a in "$@"; do
   if [ "$a" = up ]; then exit "\${FAKE_UP_STATUS:-0}"; fi
 done
+if [ "$1" = compose ] && [ "$2" = stop ]; then exit "\${FAKE_STOP_STATUS:-0}"; fi
 exit 0
 `;
 
@@ -64,11 +65,18 @@ test("up builds every image, then starts and waits", () => {
   expect(log()).toEqual(["compose --profile runners build", "compose up -d --wait"]);
 });
 
-test("up that never becomes healthy shows the control log and exits 1", () => {
+test("up that never becomes healthy shows the control log, stops the control service and exits 1", () => {
   touchEnv();
   const r = run(["up"], { FAKE_UP_STATUS: "1" });
   expect(r.status).toBe(1);
-  expect(log().at(-1)).toBe("compose logs --tail 30 control");
+  expect(log().slice(-2)).toEqual(["compose logs --tail 30 control", "compose stop control"]);
+});
+
+test("up that never becomes healthy exits 1 even when stopping the control service fails", () => {
+  touchEnv();
+  const r = run(["up"], { FAKE_UP_STATUS: "1", FAKE_STOP_STATUS: "3" });
+  expect(r.status).toBe(1);
+  expect(log().at(-1)).toBe("compose stop control");
 });
 
 test("down stops the control service, removes the sandboxes, then takes the project down", () => {

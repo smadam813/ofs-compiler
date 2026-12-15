@@ -36,6 +36,8 @@ case "$cmd" in
     if ! docker compose up -d --wait; then
       echo "factory: the control service did not become healthy. Its last log lines:" >&2
       docker compose logs --tail 30 control >&2 || true
+      # Otherwise its restart policy keeps it restarting in the background.
+      docker compose stop control >&2 || true
       exit 1
     fi
     ;;

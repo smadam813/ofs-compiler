@@ -73,6 +73,10 @@ describe.skipIf(!process.env["OFS_TEST_COMPOSE"])("the emitted folder under Dock
     const r = factory(["up"], 15 * MINUTE);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("OFS_MODEL_API_KEY");
+    // Nothing keeps restarting in the background.
+    const control = spawnSync("docker", ["compose", "ps", "--status", "running", "--status", "restarting", "-q", "control"], { cwd: out, encoding: "utf8" });
+    expect(control.status).toBe(0);
+    expect(control.stdout.trim()).toBe("");
   });
 
   test("up with a full .env becomes healthy", { timeout: 15 * MINUTE }, () => {
