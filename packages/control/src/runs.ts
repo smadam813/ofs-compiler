@@ -136,7 +136,7 @@ export class RunService {
       }
 
       await finish({ ok: false, kind: outcome.kind, message: outcome.message });
-      if (outcome.kind === "cancelled") throw new TurnCancelled();
+      // A cancel the caller asked for was handled above; one nobody asked for is an ordinary failed attempt.
       if (outcome.kind === "max_turns") {
         throw new TurnBlocked(`${current.worker} used all ${limits.harnessTurns} harness turns at stage ${q.stage} (OFS_MAX_HARNESS_TURNS)`);
       }

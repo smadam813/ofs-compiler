@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ResolvedScope } from "@ofsc/shared";
 import { Engine, EngineError } from "../src/engine/engine.js";
 import { routedNote } from "../src/prompts.js";
+import { TurnCancelled } from "../src/runs.js";
 import type { Cursor, TaskEvent, TaskStatus } from "../src/records.js";
 import { sandboxName } from "../src/sandbox/driver.js";
 import { MemoryStore } from "../src/store/memory.js";
@@ -366,6 +367,46 @@ describe("Engine", () => {
     expect(broken).toBe(false);
     expect((await e.store.getTask(first.id))!).toMatchObject({ status: "done", reason: null });
     expect(await statuses(e, first.id)).toEqual(["running", "done"]);
+    expect((await e.store.getTask(second.id))!.status).toBe("done");
+  });
+
+  test("a walk that returns while its task is still running leaves the task interrupted, and the queue goes on", async () => {
+    const e = env();
+    // A cancel that the engine did not ask for ends the walk without settling the task.
+    const ask = e.runs.ask.bind(e.runs);
+    let unasked = true;
+    e.runs.ask = (async (...args: Parameters<typeof ask>) => {
+      if (unasked) { unasked = false; throw new TurnCancelled(); }
+      return ask(...args);
+    }) as typeof ask;
+    const first = await e.engine.submit("first");
+    const second = await e.engine.submit("second");
+    await e.engine.idle();
+    const stopped = (await e.store.getTask(first.id))!;
+    expect(stopped.status).toBe("interrupted");
+    expect(stopped.reason).toMatch(/stopped without finishing/);
+    expect((await e.store.getTask(second.id))!.status).toBe("done");
+    await e.engine.retry(first.id);
+    await e.engine.idle();
+    expect((await e.store.getTask(first.id))!.status).toBe("done");
+  });
+
+  test("a task left running with no walk, as a half-done start leaves it, is settled before the next task starts", async () => {
+    const e = env();
+    const first = await e.store.createTask("first");
+    const append = e.store.appendEvent.bind(e.store);
+    let broken = true;
+    e.store.appendEvent = async (id, type, data) => {
+      if (broken && id === first.id && type === "task.status") { broken = false; throw new Error("database went away"); }
+      return append(id, type, data);
+    };
+    await e.engine.recover();
+    await e.engine.idle().catch(() => undefined);
+    expect(broken).toBe(false);
+    const second = await e.engine.submit("second");
+    await e.engine.idle();
+    expect((await e.store.getTask(first.id))!).toMatchObject({ status: "interrupted" });
+    expect((await e.store.getTask(first.id))!.reason).toMatch(/stopped without finishing/);
     expect((await e.store.getTask(second.id))!.status).toBe("done");
   });
 

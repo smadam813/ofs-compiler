@@ -107,6 +107,20 @@ describe("RunService", () => {
     expect(err.message).toContain("second");
   });
 
+  test("a cancelled outcome nobody asked for is a failed attempt: retried once, then TurnFailed", async () => {
+    const { svc, store, channel } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    channel.on("stage", "a", { fail: "cancelled", message: "unasked one" }, { fail: "cancelled", message: "unasked two" });
+    const err = await svc.ask(run, q(), live()).catch((e) => e);
+    expect(err).toBeInstanceOf(TurnFailed);
+    expect(err.message).toContain("unasked two");
+    expect(channel.calls).toHaveLength(2);
+
+    channel.on("stage", "a", { fail: "cancelled", message: "unasked three" });
+    expect((await svc.ask(run, q(), live())).text).toBe("output of a");
+  });
+
   test("max_turns throws TurnBlocked with no retry", async () => {
     const { svc, store, channel } = setup();
     const t = await store.createTask("p");

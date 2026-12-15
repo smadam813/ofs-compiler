@@ -25,6 +25,7 @@ export interface TaskDetail {
 interface Walking { taskId: number; abort: AbortController; returned: Promise<void>; settled: Promise<void> }
 
 const RESTARTED = "the control service restarted";
+const STOPPED = "the walk stopped without finishing the task";
 
 const isBlank = (text: string): boolean => text.trim() === "";
 const list = (items: readonly string[]): string => items.join(", ");
@@ -202,6 +203,8 @@ export class Engine {
   /** On the chain: if no walk is in flight, the oldest queued task becomes running and is walked. */
   private async startNext(): Promise<void> {
     if (this.walking) return;
+    // A task left running with no walk in flight (a start that was half written) has no one else to settle it.
+    for (const t of await this.store.listTasks()) if (t.status === "running") await this.interruptIfRunning(t.id);
     const next = await this.store.nextQueued();
     if (!next) return;
     await this.setStatus(next.id, "running", null);
@@ -214,11 +217,22 @@ export class Engine {
     this.walking = w;
   }
 
-  /** On the chain: frees the slot, fails the task if its walk threw, and starts the next task. */
+  /**
+   * On the chain: frees the slot, fails the task if its walk threw, interrupts it if the walk returned with the task still
+   * running and the engine did not abort it, and starts the next task.
+   */
   private async walkEnded(w: Walking, error: unknown): Promise<void> {
     if (this.walking === w) this.walking = null;
     if (error !== null) await this.failInternal(w.taskId, error);
+    else if (!w.abort.signal.aborted) await this.interruptIfRunning(w.taskId);
     await this.startNext();
+  }
+
+  private async interruptIfRunning(id: number): Promise<void> {
+    const task = await this.store.getTask(id);
+    if (!task || task.status !== "running") return;
+    await this.setStatus(id, "interrupted", STOPPED);
+    await this.deps.runs.stopAll(id);
   }
 
   /** A walk that threw is a store failure or a bug: the task is failed, never left running with no walk. */
