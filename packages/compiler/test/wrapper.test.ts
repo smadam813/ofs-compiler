@@ -20,6 +20,7 @@ for a in "$@"; do
   if [ "$a" = up ]; then exit "\${FAKE_UP_STATUS:-0}"; fi
 done
 if [ "$1" = compose ] && [ "$2" = stop ]; then exit "\${FAKE_STOP_STATUS:-0}"; fi
+if [ "$1" = stop ]; then exit "\${FAKE_SANDBOX_STOP_STATUS:-0}"; fi
 exit 0
 `;
 
@@ -62,7 +63,7 @@ test("up without .env exits 1, names the file, and never calls docker", () => {
 test("up builds every image, then starts and waits", () => {
   touchEnv();
   expect(run(["up"]).status).toBe(0);
-  expect(log()).toEqual(["compose --profile runners build", "compose up -d --wait"]);
+  expect(log()).toEqual(["compose --profile runners build", "compose up -d --wait --force-recreate control"]);
 });
 
 test("up that never becomes healthy shows the control log, stops the control service and exits 1", () => {
@@ -79,9 +80,14 @@ test("up that never becomes healthy exits 1 even when stopping the control servi
   expect(log().at(-1)).toBe("compose stop control");
 });
 
-test("down stops the control service, removes the sandboxes, then takes the project down", () => {
+test("down stops the control service, stops and removes the sandboxes, then takes the project down", () => {
   expect(run(["down"]).status).toBe(0);
-  expect(log()).toEqual(["compose stop control", "ps -aq --filter label=ofs.project=ofs-acme-engineering", "rm -f c1 c2", "compose down"]);
+  expect(log()).toEqual(["compose stop control", "ps -aq --filter label=ofs.project=ofs-acme-engineering", "stop -t 10 c1 c2", "rm -f c1 c2", "compose down"]);
+});
+
+test("down removes the sandboxes even when stopping them fails", () => {
+  expect(run(["down"], { FAKE_SANDBOX_STOP_STATUS: "1" }).status).toBe(0);
+  expect(log()).toEqual(["compose stop control", "ps -aq --filter label=ofs.project=ofs-acme-engineering", "stop -t 10 c1 c2", "rm -f c1 c2", "compose down"]);
 });
 
 test("down with no sandboxes skips the removal", () => {

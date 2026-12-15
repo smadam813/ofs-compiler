@@ -164,6 +164,7 @@ test("a rebuild keeps the operator's top-level .env and removes stale files", ()
   expect(existsSync(join(out, "runners/x"))).toBe(false);
 });
 test("the README says a rebuild keeps .env", () => expect(readFileSync(join(build({}), "README.md"), "utf8")).toMatch(/rebuild keeps `\.env`/));
+test("the README says to run up again after a rebuild", () => expect(readFileSync(join(build({}), "README.md"), "utf8")).toMatch(/After a rebuild, run `\.\/factory up` again/));
 test("workers/ exists even when no worker has skills", () => {
   const out = build({}); expect(statSync(join(out, "workers")).isDirectory()).toBe(true);
 });
