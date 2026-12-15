@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { SetupError } from "../src/agents/channel.js";
+import { RESULT_TEXT_LIMIT, SetupError, TURN_EVENT_LIMIT } from "../src/agents/channel.js";
 import { MemorySandboxDriver } from "../src/sandbox/driver.js";
 import { toModel } from "../src/model.js";
 import { EnvSecretProvider } from "../src/secrets.js";
@@ -278,6 +278,44 @@ describe("RunService", () => {
     const t = await store.createTask("p");
     const run = await svc.runFor(t.id, [], "dev");
     expect(svc.secretNames(run)).not.toContain("GITHUB_TOKEN");
+  });
+
+  test("a result text longer than RESULT_TEXT_LIMIT (200,000 characters) is cut to it with a note saying so", async () => {
+    expect(RESULT_TEXT_LIMIT).toBe(200_000);
+    const { svc, store, channel } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    const long = "a".repeat(RESULT_TEXT_LIMIT) + "b".repeat(50_000);
+    channel.on("stage", "a", long);
+    const { text } = await svc.ask(run, q(), live());
+    expect(text.startsWith("a".repeat(RESULT_TEXT_LIMIT))).toBe(true);
+    expect(text).not.toContain("b");
+    expect(text.slice(RESULT_TEXT_LIMIT)).toMatch(/cut/);
+    expect(text.length).toBeLessThan(RESULT_TEXT_LIMIT + 300);
+    channel.on("stage", "a", "short");
+    expect((await svc.ask(run, q(), live())).text).toBe("short");
+  });
+
+  test("at most TURN_EVENT_LIMIT (2,000) turn events are logged per turn, then one info event says the rest were dropped", async () => {
+    expect(TURN_EVENT_LIMIT).toBe(2000);
+    const { svc, store, channel } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    const orig = channel.turn.bind(channel);
+    channel.turn = (r, req, onEvent, signal) => {
+      for (let i = 0; i < TURN_EVENT_LIMIT + 500; i++) onEvent({ kind: "tool", text: `e${i}` });
+      return orig(r, req, onEvent, signal);
+    };
+    await svc.ask(run, q(), live());
+    const events = (await store.listEvents(t.id, 0)).filter((e) => e.type === "turn.event");
+    expect(events).toHaveLength(TURN_EVENT_LIMIT + 1);
+    expect(events[TURN_EVENT_LIMIT - 1]!.data["text"]).toBe(`e${TURN_EVENT_LIMIT - 1}`);
+    expect(events[TURN_EVENT_LIMIT]!.data).toMatchObject({ kind: "info" });
+    expect(String(events[TURN_EVENT_LIMIT]!.data["text"])).toMatch(/dropped/);
+    // The next turn has its own allowance.
+    channel.turn = orig;
+    await svc.ask(run, q(), live());
+    expect((await store.listEvents(t.id, 0)).filter((e) => e.type === "turn.event")).toHaveLength(TURN_EVENT_LIMIT + 2);
   });
 
   test("a secret the provider has no value for is left out", async () => {

@@ -5,7 +5,7 @@ import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import { AGENT_PATH, parseAgentMessage } from "@ofsc/shared";
 import type { ControlMessage, InitMessage, TurnEvent } from "@ofsc/shared";
-import { SetupError } from "./channel.js";
+import { AGENT_MESSAGE_MAX_BYTES, SetupError } from "./channel.js";
 import type { AgentChannel, TurnOutcome, TurnRequest } from "./channel.js";
 import type { Run } from "../records.js";
 import type { Store } from "../store/store.js";
@@ -52,7 +52,7 @@ function refuse(socket: Duplex): void {
 export class AgentHub implements AgentChannel {
   private readonly conns = new Map<number, Conn>();
   private readonly waiters = new Set<Waiter>();
-  private readonly wss = new WebSocketServer({ noServer: true });
+  private readonly wss = new WebSocketServer({ noServer: true, maxPayload: AGENT_MESSAGE_MAX_BYTES });
   private readonly cancelGraceMs: number;
   private server: Server | null = null;
 

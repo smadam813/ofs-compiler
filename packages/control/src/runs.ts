@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { ComposeTarget, TurnEvent } from "@ofsc/shared";
 import type { AgentChannel, TurnOutcome, TurnPurpose } from "./agents/channel.js";
-import { SetupError } from "./agents/channel.js";
+import { EVENT_TEXT_LIMIT, RESULT_TEXT_LIMIT, SetupError, TURN_EVENT_LIMIT } from "./agents/channel.js";
 import type { Limits } from "./config.js";
 import type { FactoryModel } from "./model.js";
 import { scopeKey } from "./records.js";
@@ -36,8 +36,10 @@ export interface RunServiceDeps {
   limits: Limits;
 }
 
-const EVENT_TEXT_LIMIT = 4000;
 const ATTEMPTS = 2;
+
+const capResult = (text: string): string => text.length <= RESULT_TEXT_LIMIT ? text
+  : `${text.slice(0, RESULT_TEXT_LIMIT)}\n\n[The answer was cut here: it was ${text.length} characters long and the limit is ${RESULT_TEXT_LIMIT}.]`;
 
 interface Failure { kind: string; message: string; sessionId: string | null }
 
@@ -131,7 +133,7 @@ export class RunService {
         if (acceptable) {
           await this.settleInbox(current.id, sent, outcome.sessionId);
           await finish({ ok: true });
-          return { text: outcome.text, value };
+          return { text: capResult(outcome.text), value };
         }
         await store.updateRun(current.id, { sessionId: outcome.sessionId });
         last = { kind: "error", message: "no valid structured answer", sessionId: outcome.sessionId };
@@ -198,10 +200,14 @@ export class RunService {
     await this.deps.store.updateRun(runId, { sessionId, inbox: fresh ? fresh.inbox.slice(sent) : [] });
   }
 
-  /** Appends events in order; stream events are queued so the log keeps the order they arrived in. */
+  /**
+   * Appends events in order; stream events are queued so the log keeps the order they arrived in. One log serves one turn,
+   * and logs at most TURN_EVENT_LIMIT stream events of it.
+   */
   private eventLog(run: Run): { append(type: string, data: Record<string, unknown>): Promise<void>; event(e: TurnEvent): void; flush(): Promise<void> } {
     let chain: Promise<unknown> = Promise.resolve();
     let firstError: unknown;
+    let streamed = 0;
     const append = (type: string, data: Record<string, unknown>): Promise<void> => {
       chain = chain.then(async () => {
         try { await this.deps.store.appendEvent(run.taskId, type, data); } catch (e) { firstError ??= e; }
@@ -210,7 +216,14 @@ export class RunService {
     };
     return {
       append,
-      event: (e) => { void append("turn.event", { runId: run.id, kind: e.kind, text: e.text.slice(0, EVENT_TEXT_LIMIT) }); },
+      event: (e) => {
+        streamed++;
+        if (streamed <= TURN_EVENT_LIMIT) {
+          void append("turn.event", { runId: run.id, kind: e.kind, text: e.text.slice(0, EVENT_TEXT_LIMIT) });
+        } else if (streamed === TURN_EVENT_LIMIT + 1) {
+          void append("turn.event", { runId: run.id, kind: "info", text: `more than ${TURN_EVENT_LIMIT} events in this turn; the rest were dropped` });
+        }
+      },
       flush: async () => { await chain; if (firstError !== undefined) { const e = firstError; firstError = undefined; throw e; } },
     };
   }

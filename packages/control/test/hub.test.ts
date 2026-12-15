@@ -5,6 +5,7 @@ import { AGENT_PATH } from "@ofsc/shared";
 import type { InitMessage, TurnEvent } from "@ofsc/shared";
 import { SetupError } from "../src/agents/channel.js";
 import type { TurnRequest } from "../src/agents/channel.js";
+import { AGENT_MESSAGE_MAX_BYTES } from "../src/agents/channel.js";
 import { AgentHub } from "../src/agents/hub.js";
 import type { Run } from "../src/records.js";
 import { MemoryStore } from "../src/store/memory.js";
@@ -84,6 +85,13 @@ describe("AgentHub", () => {
   test("a plain HTTP request gets a 404", async () => {
     const r = await fetch(`http://127.0.0.1:${port}${AGENT_PATH}`);
     expect(r.status).toBe(404);
+  });
+
+  test("a message larger than AGENT_MESSAGE_MAX_BYTES (1 MiB) closes the connection with 1009", async () => {
+    expect(AGENT_MESSAGE_MAX_BYTES).toBe(1024 * 1024);
+    const a = await ready();
+    a.send({ type: "event", turnId: "t", event: { kind: "text", text: "x".repeat(AGENT_MESSAGE_MAX_BYTES) } });
+    expect(await a.closed).toBe(1009);
   });
 
   test("hello is answered with the run's init message", async () => {
