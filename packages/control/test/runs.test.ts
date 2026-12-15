@@ -271,4 +271,49 @@ describe("RunService", () => {
     const events = await store.listEvents(t.id, 0);
     expect(events.at(-1)!.data).toMatchObject({ ok: false, kind: "max_turns" });
   });
+
+  test("a failed attempt's session id is stored even when the time limit fires", async () => {
+    vi.useFakeTimers();
+    const { svc, store, channel } = setup({ turnTimeoutMs: 1000 });
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    channel.turn = async (_r, _q, _e, signal) => new Promise((resolve) => {
+      signal.addEventListener("abort", () => resolve({ ok: false, sessionId: "s-kept", kind: "cancelled", message: "x" }));
+    });
+    const p = svc.ask(run, q(), live()).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(await p).toBeInstanceOf(TurnBlocked);
+    expect((await store.getRun(run.id))!.sessionId).toBe("s-kept");
+  });
+
+  test("a schema question without check is refused before any turn", async () => {
+    const { svc, store, channel } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    await expect(svc.ask(run, q("p", { schema: { type: "object" } }), live())).rejects.toThrow(/no check/);
+    expect(channel.calls).toHaveLength(0);
+  });
+
+  test("a check that throws counts as a failed attempt and is retried", async () => {
+    const { svc, store, channel } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    channel.on("gate_when", "a", "plain text", "plain text");
+    const question: Question<boolean> = {
+      purpose: "gate_when", stage: "a", prompt: "p", schema: { type: "object" },
+      check: (s) => (s as { applies: boolean }).applies,
+    };
+    const err = await svc.ask(run, question, live()).catch((e) => e);
+    expect(err).toBeInstanceOf(TurnFailed);
+    expect(err.message).toContain("no valid structured answer");
+    expect(channel.calls).toHaveLength(2);
+  });
+
+  test("an event-log write error surfaces from ask", async () => {
+    const { svc, store } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    store.appendEvent = async () => { throw new Error("log down"); };
+    await expect(svc.ask(run, q(), live())).rejects.toThrow("log down");
+  });
 });

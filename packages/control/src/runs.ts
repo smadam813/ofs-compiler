@@ -55,6 +55,7 @@ export class RunService {
 
   async ask<T = undefined>(run: Run, q: Question<T>, signal: AbortSignal): Promise<{ text: string; value: T }> {
     const { store, driver, channel, limits, model } = this.deps;
+    if (q.schema && !q.check) throw new Error(`question ${q.purpose}/${q.stage} has a schema but no check`);
     let last: Failure = { kind: "error", message: "no attempt was made", sessionId: null };
 
     for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
@@ -64,8 +65,8 @@ export class RunService {
       await log.append("turn.started", { runId: current.id, worker: current.worker, purpose: q.purpose, stage: q.stage, attempt });
 
       const finish = async (data: Record<string, unknown>): Promise<void> => {
+        await log.append("turn.finished", { runId: current.id, ...data });
         await log.flush();
-        await store.appendEvent(current.taskId, "turn.finished", { runId: current.id, ...data });
       };
 
       // 1. a running, ready sandbox
@@ -106,6 +107,7 @@ export class RunService {
         clearTimeout(timer);
         signal.removeEventListener("abort", onCallerAbort);
       }
+      if (!outcome.ok && outcome.sessionId) await store.updateRun(current.id, { sessionId: outcome.sessionId });
 
       if (signal.aborted) { await finish({ ok: false, kind: "cancelled", message: "cancelled" }); throw new TurnCancelled(); }
       if (timedOut) {
@@ -118,7 +120,8 @@ export class RunService {
         let value: T = undefined as T;
         let acceptable = true;
         if (q.schema && q.check) {
-          const checked = q.check(outcome.structured);
+          let checked: T | null;
+          try { checked = q.check(outcome.structured); } catch { checked = null; }
           if (checked === null) acceptable = false; else value = checked;
         }
         if (acceptable) {
@@ -132,7 +135,6 @@ export class RunService {
         continue;
       }
 
-      if (outcome.sessionId) await store.updateRun(current.id, { sessionId: outcome.sessionId });
       await finish({ ok: false, kind: outcome.kind, message: outcome.message });
       if (outcome.kind === "cancelled") throw new TurnCancelled();
       if (outcome.kind === "max_turns") {
@@ -185,14 +187,17 @@ export class RunService {
   /** Appends events in order; stream events are queued so the log keeps the order they arrived in. */
   private eventLog(run: Run): { append(type: string, data: Record<string, unknown>): Promise<void>; event(e: TurnEvent): void; flush(): Promise<void> } {
     let chain: Promise<unknown> = Promise.resolve();
+    let firstError: unknown;
     const append = (type: string, data: Record<string, unknown>): Promise<void> => {
-      chain = chain.then(() => this.deps.store.appendEvent(run.taskId, type, data)).catch(() => undefined);
+      chain = chain.then(async () => {
+        try { await this.deps.store.appendEvent(run.taskId, type, data); } catch (e) { firstError ??= e; }
+      });
       return chain as Promise<void>;
     };
     return {
       append,
       event: (e) => { void append("turn.event", { runId: run.id, kind: e.kind, text: e.text.slice(0, EVENT_TEXT_LIMIT) }); },
-      flush: () => chain as Promise<void>,
+      flush: async () => { await chain; if (firstError !== undefined) { const e = firstError; firstError = undefined; throw e; } },
     };
   }
 }
