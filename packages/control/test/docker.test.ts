@@ -53,6 +53,7 @@ class FakeEngine {
         if (!this.volumes.has(body.Name)) this.volumes.set(body.Name, body.Labels);
         return [201, { Name: body.Name }];
       }
+      if (method === "GET") return this.volumes.has(parts[1]!) ? [200, { Name: parts[1], Labels: this.volumes.get(parts[1]!) ?? null }] : [404, { message: "no such volume" }];
       if (method === "DELETE") return this.volumes.delete(parts[1]!) ? [204] : [404, { message: "no such volume" }];
     }
     if (parts[0] === "containers") {
@@ -82,13 +83,14 @@ beforeEach(async () => { engine = new FakeEngine(); await engine.listen(); });
 afterEach(async () => { await engine.close(); });
 
 const driver = (t: ComposeTarget = target, opts?: { command?: string[] }) => new DockerSandboxDriver(t, engine.socket, opts);
-const spec = { name: "t1-r1", runner, env: { A: "1", SECRET: "hunter2" } };
+const spec = { name: "t1-r1", owner: "own-1", runner, env: { A: "1", SECRET: "hunter2" } };
 
 describe("DockerSandboxDriver", () => {
   test("ensure with nothing present creates the volume, creates the container, and starts it, in that order", async () => {
     await driver().ensure(spec);
     expect(engine.calls()).toEqual([
       "GET /containers/ofs-x-t1-r1/json",
+      "GET /volumes/ofs-x-t1-r1",
       "POST /volumes/create",
       "POST /containers/create?name=ofs-x-t1-r1",
       "POST /containers/ofs-x-t1-r1/start",
@@ -110,7 +112,7 @@ describe("DockerSandboxDriver", () => {
         Init: true, NanoCpus: 2e9, Memory: 4 * 2 ** 30,
       },
     });
-    expect(engine.seen.find((s) => s.url === "/volumes/create")!.body).toEqual({ Name: "ofs-x-t1-r1", Labels: { "ofs.project": "ofs-x" } });
+    expect(engine.seen.find((s) => s.url === "/volumes/create")!.body).toEqual({ Name: "ofs-x-t1-r1", Labels: { "ofs.project": "ofs-x", "ofs.owner": "own-1" } });
   });
 
   test("the create body has no limits or command when none are set", async () => {
@@ -124,7 +126,7 @@ describe("DockerSandboxDriver", () => {
   const recreated = [
     "GET /containers/ofs-x-t1-r1/json",
     "DELETE /containers/ofs-x-t1-r1?force=true",
-    "POST /volumes/create",
+    "GET /volumes/ofs-x-t1-r1",
     "POST /containers/create?name=ofs-x-t1-r1",
     "POST /containers/ofs-x-t1-r1/start",
   ];
@@ -135,6 +137,37 @@ describe("DockerSandboxDriver", () => {
     engine.seen = [];
     await d.ensure({ ...spec, env: { SECRET: "hunter2", A: "1" } });
     expect(engine.calls()).toEqual(["GET /containers/ofs-x-t1-r1/json"]);
+  });
+
+  test("a volume of that name left by another run, or with no owner, is deleted and made afresh; its container goes first", async () => {
+    // After the database is reset, task and run numbers start again, so an old volume can carry a new run's name.
+    for (const labels of [{ "ofs.project": "ofs-x", "ofs.owner": "someone-else" }, { "ofs.project": "ofs-x" }, undefined]) {
+      engine.volumes.set("ofs-x-t1-r1", labels);
+      engine.containers.set("ofs-x-t1-r1", { running: true, labels: { "ofs.spec": "old" } });
+      engine.seen = [];
+      await driver().ensure(spec);
+      expect(engine.calls()).toEqual([
+        "GET /containers/ofs-x-t1-r1/json",
+        "DELETE /containers/ofs-x-t1-r1?force=true",
+        "GET /volumes/ofs-x-t1-r1",
+        "DELETE /volumes/ofs-x-t1-r1",
+        "POST /volumes/create",
+        "POST /containers/create?name=ofs-x-t1-r1",
+        "POST /containers/ofs-x-t1-r1/start",
+      ]);
+      expect(engine.volumes.get("ofs-x-t1-r1")).toEqual({ "ofs.project": "ofs-x", "ofs.owner": "own-1" });
+      engine.containers.clear();
+    }
+  });
+
+  test("a running container made for another owner is replaced even when everything else is the same", async () => {
+    const d = driver();
+    await d.ensure(spec);
+    engine.seen = [];
+    await d.ensure({ ...spec, owner: "own-2" });
+    expect(engine.calls()).toContain("DELETE /containers/ofs-x-t1-r1?force=true");
+    expect(engine.calls()).toContain("DELETE /volumes/ofs-x-t1-r1");
+    expect(engine.volumes.get("ofs-x-t1-r1")).toMatchObject({ "ofs.owner": "own-2" });
   });
 
   test("ensure removes a stopped container and creates and starts a fresh one on the same volume", async () => {
@@ -277,7 +310,7 @@ describe.skipIf(!process.env.OFS_TEST_DOCKER)("DockerSandboxDriver against a rea
 
   test("ensure, stop, ensure, destroy, ensure, deleteVolume leave the engine in the expected state", async () => {
     const d = new DockerSandboxDriver(real, sock, { command: ["sleep", "600"] });
-    const s = { name, runner, env: { A: "1" } };
+    const s = { name, owner: "own-1", runner, env: { A: "1" } };
     await d.ensure(s);
     expect(state()).toBe("true");
     expect(has("volume", full)).toBe(true);
@@ -300,6 +333,15 @@ describe.skipIf(!process.env.OFS_TEST_DOCKER)("DockerSandboxDriver against a rea
     expect(has("volume", full)).toBe(true);
     await d.ensure(s);
     expect(state()).toBe("true");
+    // A file written by this run survives a new container; a volume another run left under the same name does not.
+    docker("exec", full, "sh", "-c", "echo kept > /ofs/run/marker");
+    await d.stop(name);
+    await d.ensure(s);
+    expect(docker("exec", full, "cat", "/ofs/run/marker")).toBe("kept");
+    await d.ensure({ ...s, owner: "own-2" });
+    expect(state()).toBe("true");
+    expect(docker("exec", full, "sh", "-c", "ls /ofs/run | wc -l")).toBe("0");
+    expect(docker("volume", "inspect", "-f", "{{index .Labels \"ofs.owner\"}}", full)).toBe("own-2");
     await d.destroy(name);
     await d.deleteVolume(name);
     expect(has("volume", full)).toBe(false);

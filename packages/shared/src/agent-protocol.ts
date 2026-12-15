@@ -3,6 +3,14 @@ import type { McpServer, RepoRef } from "./resolved-model.js";
 export const AGENT_PROTOCOL = 1;
 export const AGENT_PATH = "/agent";
 
+// What one agent message may carry. The agent cuts to these before it sends; the control service enforces them on arrival.
+/** The largest message the control service accepts from an agent; a larger one closes the connection (code 1009). */
+export const AGENT_MESSAGE_MAX_BYTES = 1024 * 1024;
+/** A result's text, or a failure's message, beyond this many characters is cut. */
+export const RESULT_TEXT_LIMIT = 200_000;
+/** A stream event's text is cut to this many characters. */
+export const EVENT_TEXT_LIMIT = 4000;
+
 export interface SkillFile { path: string; base64: string }   // path inside the skill folder, "/" separators
 export interface SkillBundle { name: string; files: SkillFile[] }
 export interface HarnessConfig {

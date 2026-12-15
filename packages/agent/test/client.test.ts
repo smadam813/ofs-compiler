@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "vitest";
 import type { IncomingMessage } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
-import { AGENT_PATH, parseAgentMessage } from "@ofsc/shared";
+import { AGENT_MESSAGE_MAX_BYTES, AGENT_PATH, EVENT_TEXT_LIMIT, RESULT_TEXT_LIMIT, parseAgentMessage } from "@ofsc/shared";
 import type { AgentMessage, HarnessConfig, InitMessage, TurnEvent } from "@ofsc/shared";
 import { AgentClient, prepareFromEnv } from "../src/client.js";
 import type { Harness, HarnessResult, HarnessTurn } from "../src/harness/harness.js";
@@ -125,6 +125,51 @@ describe("AgentClient", () => {
     harness.turns[0]!.finish(okResult);
     expect(await control.message(conn, "event")).toEqual({ type: "event", turnId: "t1", event: { kind: "text", text: "hi" } });
     expect(await control.message(conn, "result")).toEqual({ type: "result", turnId: "t1", ok: true, sessionId: "s", text: "done", structured: null });
+  });
+
+  test("an event's text and a result's text are cut to the shared limits before they are sent", async () => {
+    const harness = new FakeHarness();
+    const { control, client } = setup(async () => harness);
+    const conn = await ready(control, harness, client);
+    conn.ws.send(JSON.stringify(turnMsg("t1")));
+    await until(() => harness.turns.length === 1);
+    harness.turns[0]!.emit({ kind: "text", text: "e".repeat(EVENT_TEXT_LIMIT + 10) });
+    harness.turns[0]!.finish({ ...okResult, text: "a".repeat(RESULT_TEXT_LIMIT + 50_000) });
+    const event = await control.message(conn, "event") as { event: TurnEvent };
+    expect(event.event.text).toBe("e".repeat(EVENT_TEXT_LIMIT));
+    const result = await control.message(conn, "result") as { ok: true; text: string };
+    expect(result.ok).toBe(true);
+    expect(result.text.length).toBe(RESULT_TEXT_LIMIT);
+    expect(result.text).toMatch(/cut here: it was 250000 characters long and the limit is 200000\.\]$/);
+  });
+
+  test("a result that would pass the message size limit is cut until it fits", async () => {
+    const harness = new FakeHarness();
+    const { control, client } = setup(async () => harness);
+    const conn = await ready(control, harness, client);
+    conn.ws.send(JSON.stringify(turnMsg("t1")));
+    await until(() => harness.turns.length === 1);
+    // Each of these characters takes six bytes in JSON, so 200,000 of them are more than 1 MiB.
+    harness.turns[0]!.finish({ ...okResult, text: "\u0001".repeat(RESULT_TEXT_LIMIT) });
+    const result = await control.message(conn, "result") as { ok: true; text: string };
+    expect(result.ok).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(AGENT_MESSAGE_MAX_BYTES);
+    expect(result.text).toMatch(/cut here/);
+  });
+
+  test("a structured answer too large to send becomes a failed result, and a long failure message is cut", async () => {
+    const harness = new FakeHarness();
+    const { control, client } = setup(async () => harness);
+    const conn = await ready(control, harness, client);
+    conn.ws.send(JSON.stringify(turnMsg("t1")));
+    await until(() => harness.turns.length === 1);
+    harness.turns[0]!.finish({ ...okResult, structured: { big: "x".repeat(AGENT_MESSAGE_MAX_BYTES) } });
+    expect(await control.message(conn, "result")).toMatchObject({ ok: false, sessionId: "s", kind: "error", message: expect.stringMatching(/too large/) });
+    conn.ws.send(JSON.stringify(turnMsg("t2")));
+    await until(() => harness.turns.length === 2);
+    harness.turns[1]!.finish({ ok: false, sessionId: null, kind: "error", message: "m".repeat(RESULT_TEXT_LIMIT + 5) });
+    const failed = await control.message(conn, "result", 1) as { message: string };
+    expect(failed.message.length).toBe(RESULT_TEXT_LIMIT);
   });
 
   test("cancel aborts the running turn's signal", async () => {

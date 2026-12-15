@@ -1,6 +1,15 @@
 import type { ResolvedRunner } from "@ofsc/shared";
 
-export interface SandboxSpec { name: string; runner: ResolvedRunner; env: Record<string, string> }
+export interface SandboxSpec {
+  name: string;
+  /**
+   * Names the run the sandbox and its volume belong to: the same for every sandbox of one run, different for any other
+   * run, also one of another database. A volume of this name that another owner left is not reused.
+   */
+  owner: string;
+  runner: ResolvedRunner;
+  env: Record<string, string>;
+}
 
 export interface SandboxDriver {
   /** A running sandbox on this run's volume, made from this spec; creates or recreates as needed. */

@@ -28,6 +28,19 @@ describe("loadConfig", () => {
       expect(e.message).toContain("OFS_MAX_HARNESS_TURNS");
     }
   });
+  test("a timeout too long for a timer, a port above 65535 and a number too large to hold are ConfigErrors", () => {
+    // Node runs a timer longer than 2^31-1 ms (about 35,791 minutes) after 1 ms.
+    const ok = loadConfig({ ...base, OFS_TURN_TIMEOUT_MINUTES: "35791", OFS_READY_TIMEOUT_MINUTES: "35791", OFS_API_PORT: "65535" }, factoryOf(null));
+    expect(ok.limits.turnTimeoutMs).toBeLessThanOrEqual(2 ** 31 - 1);
+    for (const [name, value] of [
+      ["OFS_TURN_TIMEOUT_MINUTES", "35792"], ["OFS_READY_TIMEOUT_MINUTES", "100000"],
+      ["OFS_API_PORT", "65536"], ["OFS_AGENT_PORT", "70000"], ["OFS_MAX_HARNESS_TURNS", "9".repeat(400)],
+    ] as const) {
+      const e = err(() => loadConfig({ ...base, [name]: value }, factoryOf(null)));
+      expect(e).toBeInstanceOf(ConfigError);
+      expect(e.invalid).toEqual([name]);
+    }
+  });
   test("a missing OFS_DATABASE_URL, OFS_MODEL_BASE_URL, OFS_MODEL_API_KEY or GITHUB_TOKEN is listed in ConfigError.missing", () => {
     const e = err(() => loadConfig({}, withRepo()));
     expect(e.missing).toEqual(["GITHUB_TOKEN", "OFS_DATABASE_URL", "OFS_MODEL_API_KEY", "OFS_MODEL_BASE_URL"]);

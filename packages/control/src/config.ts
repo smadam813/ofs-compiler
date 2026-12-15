@@ -16,6 +16,9 @@ export class ConfigError extends Error {
 }
 
 const MINUTE = 60_000;
+/** Node runs a timer longer than 2^31-1 ms after 1 ms, so a longer time limit would end every turn at once. */
+const MAX_TIMER_MINUTES = Math.floor((2 ** 31 - 1) / MINUTE);
+const MAX_PORT = 65_535;
 
 export function loadConfig(env: Record<string, string | undefined>, factory: ResolvedFactory): Config {
   const missing = new Set<string>();
@@ -25,11 +28,12 @@ export function loadConfig(env: Record<string, string | undefined>, factory: Res
     if (v === undefined || v === "") { missing.add(name); return ""; }
     return v;
   };
-  const number = (name: string, dflt: number, min: number): number => {
+  const number = (name: string, dflt: number, min: number, max = Number.MAX_SAFE_INTEGER): number => {
     const v = env[name];
     if (v === undefined) return dflt;
-    if (!/^\d+$/.test(v) || Number(v) < min) { invalid.add(name); return dflt; }
-    return Number(v);
+    const n = Number(v);
+    if (!/^\d+$/.test(v) || !Number.isSafeInteger(n) || n < min || n > max) { invalid.add(name); return dflt; }
+    return n;
   };
 
   const databaseUrl = need("OFS_DATABASE_URL");
@@ -48,11 +52,11 @@ export function loadConfig(env: Record<string, string | undefined>, factory: Res
     visitsPerStage: number("OFS_MAX_VISITS_PER_STAGE", 5, 1),
     visitsPerTask: number("OFS_MAX_VISITS_PER_TASK", 30, 1),
     harnessTurns: number("OFS_MAX_HARNESS_TURNS", 100, 1),
-    turnTimeoutMs: number("OFS_TURN_TIMEOUT_MINUTES", 30, 1) * MINUTE,
-    readyTimeoutMs: number("OFS_READY_TIMEOUT_MINUTES", 15, 1) * MINUTE,
+    turnTimeoutMs: number("OFS_TURN_TIMEOUT_MINUTES", 30, 1, MAX_TIMER_MINUTES) * MINUTE,
+    readyTimeoutMs: number("OFS_READY_TIMEOUT_MINUTES", 15, 1, MAX_TIMER_MINUTES) * MINUTE,
   };
-  const apiPort = number("OFS_API_PORT", CONTROL_PORT, 0);
-  const agentPort = number("OFS_AGENT_PORT", AGENT_PORT, 0);
+  const apiPort = number("OFS_API_PORT", CONTROL_PORT, 0, MAX_PORT);
+  const agentPort = number("OFS_AGENT_PORT", AGENT_PORT, 0, MAX_PORT);
 
   if (missing.size || invalid.size) throw new ConfigError([...missing].sort(), [...invalid].sort());
   return { databaseUrl, factoryDir: env["OFS_FACTORY_DIR"] || FACTORY_DIR, apiPort, agentPort, limits };

@@ -1,8 +1,10 @@
 import { WebSocket } from "ws";
-import { AGENT_PATH, AGENT_PROTOCOL, parseControlMessage } from "@ofsc/shared";
-import type { AgentMessage, InitMessage, SetupStep, TurnMessage } from "@ofsc/shared";
+import {
+  AGENT_MESSAGE_MAX_BYTES, AGENT_PATH, AGENT_PROTOCOL, EVENT_TEXT_LIMIT, RESULT_TEXT_LIMIT, parseControlMessage,
+} from "@ofsc/shared";
+import type { AgentMessage, InitMessage, SetupStep, TurnEvent, TurnMessage } from "@ofsc/shared";
 import { createHarness } from "./harness/harness.js";
-import type { Harness, HarnessContext } from "./harness/harness.js";
+import type { Harness, HarnessContext, HarnessResult } from "./harness/harness.js";
 import {
   SetupFailure, cloneRepositories, gitEnv, harnessCwd, installSkills, pathsFor, runSetupCommands,
 } from "./setup.js";
@@ -19,6 +21,37 @@ export interface AgentClientOptions {
 
 /** Close codes after which reconnecting is pointless: replaced by a newer connection, or protocol refused. */
 const FATAL_CLOSE_CODES = new Set([4000, 4001]);
+
+const clipEvent = (e: TurnEvent): TurnEvent => (e.text.length <= EVENT_TEXT_LIMIT ? e : { ...e, text: e.text.slice(0, EVENT_TEXT_LIMIT) });
+
+/** The first `keep` characters of text, the last of them replaced by a note that gives the full length. */
+function cut(text: string, keep: number, full: number): string {
+  const note = `\n\n[The answer was cut here: it was ${full} characters long and the limit is ${RESULT_TEXT_LIMIT}.]`;
+  return text.slice(0, Math.max(0, keep - note.length)) + note;
+}
+
+const bytesOf = (m: AgentMessage): number => Buffer.byteLength(JSON.stringify(m));
+
+/**
+ * The result message for a turn, small enough for the control service to accept: a larger message would close the
+ * connection, and the turn would be run again only to end the same way.
+ */
+export function resultMessage(turnId: string, result: HarnessResult): AgentMessage {
+  if (!result.ok) return { type: "result", turnId, ...result, message: result.message.slice(0, RESULT_TEXT_LIMIT) };
+  const full = result.text.length;
+  let keep = Math.min(full, RESULT_TEXT_LIMIT);
+  let msg: AgentMessage = { type: "result", turnId, ...result, text: keep < full ? cut(result.text, keep, full) : result.text };
+  // Characters can take up to six bytes each in JSON, so a text within the character limit can still be too many bytes.
+  while (bytesOf(msg) > AGENT_MESSAGE_MAX_BYTES && keep > 1000) {
+    keep = Math.floor(keep / 2);
+    msg = { type: "result", turnId, ...result, text: cut(result.text, keep, full) };
+  }
+  if (bytesOf(msg) <= AGENT_MESSAGE_MAX_BYTES) return msg;
+  return {
+    type: "result", turnId, ok: false, sessionId: result.sessionId, kind: "error",
+    message: `the structured answer was too large to send: the whole result may take at most ${AGENT_MESSAGE_MAX_BYTES} bytes`,
+  };
+}
 
 type Outcome = { ok: true; harness: Harness } | { ok: false; step: SetupStep; message: string };
 
@@ -154,18 +187,18 @@ export class AgentClient {
     this.running = running;
     const harness = this.outcome.harness;
     void (async () => {
-      let result;
+      let result: HarnessResult;
       try {
         result = await harness.runTurn(
           { prompt: turn.prompt, sessionId: turn.sessionId, schema: turn.schema, maxTurns: turn.maxTurns, signal: running.abort.signal },
-          (event) => { if (this.conn === conn) this.send(conn, { type: "event", turnId: turn.turnId, event }); },
+          (event) => { if (this.conn === conn) this.send(conn, { type: "event", turnId: turn.turnId, event: clipEvent(event) }); },
         );
       } catch (e) {
-        result = { ok: false as const, sessionId: null, kind: "error" as const, message: e instanceof Error ? e.message : String(e) };
+        result = { ok: false, sessionId: null, kind: "error", message: e instanceof Error ? e.message : String(e) };
       }
       this.running = null;
       // The hub has already resolved a turn on a dead connection as disconnected; drop the result.
-      if (this.conn === conn) this.send(conn, { type: "result", turnId: turn.turnId, ...result });
+      if (this.conn === conn) this.send(conn, resultMessage(turn.turnId, result));
     })();
   }
 }

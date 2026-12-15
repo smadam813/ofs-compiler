@@ -56,6 +56,52 @@ describe("RunService", () => {
     expect(channel.calls).toHaveLength(1);
   });
 
+  test("a sandbox's owner is the same for every turn of a run, differs between runs, and is not the token", async () => {
+    const { svc, store, driver } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    const other = await svc.runFor(t.id, [], "other");
+    await svc.ask(run, q(), live());
+    await svc.ask(run, q(), live());
+    await svc.ask(other, q(), live());
+    const [a, b, c] = driver.specs.map((s) => s.owner);
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(b).toBe(a);
+    expect(c).not.toBe(a);
+    expect(a).not.toBe(run.token);
+  });
+
+  test("a note equal to the last one waiting is not added again, so a repeated pass does not repeat it", async () => {
+    const { svc, store, channel } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    await svc.note(run, "opening");
+    await svc.note(run, "opening");
+    await svc.note(run, "result");
+    await svc.note(run, "opening");
+    expect((await store.getRun(run.id))!.inbox).toEqual(["opening", "result", "opening"]);
+    await svc.ask(run, q(), live());
+    await svc.note(run, "opening");
+    expect((await store.getRun(run.id))!.inbox).toEqual(["opening"]);
+    expect(channel.calls).toHaveLength(1);
+  });
+
+  test("after an answer that fails check, the retry asks again without the notes the session already holds", async () => {
+    const { svc, store, channel } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    await svc.note(run, "n");
+    channel.on("gate_when", "a", { nope: 1 }, { applies: true, reason: "r" });
+    const question: Question<boolean> = {
+      purpose: "gate_when", stage: "a", prompt: "p", schema: { type: "object" },
+      check: (s) => (typeof (s as { applies?: unknown })?.applies === "boolean" ? (s as { applies: boolean }).applies : null),
+    };
+    expect((await svc.ask(run, question, live())).value).toBe(true);
+    expect(channel.calls.map((c) => c.prompt)).toEqual(["n\n\np", "p"]);
+    expect(channel.calls[1]!.sessionId).toBe(`s-${run.id}`);
+    expect((await store.getRun(run.id))!.inbox).toEqual([]);
+  });
+
   test("the first turn has no session id and later turns resume the stored one", async () => {
     const { svc, store, channel } = setup();
     const t = await store.createTask("p");

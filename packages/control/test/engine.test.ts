@@ -343,7 +343,7 @@ describe("Engine", () => {
     await e.store.updateTask(t.id, { status: "running", cursor: { scope: [], stage: "a", phase: "enter", gate: 0 } });
     await e.store.createVisit(t.id, "", "a");
     const run = await e.runs.runFor(t.id, [], "foreman");
-    await e.driver.ensure({ name: sandboxName(t.id, run.id), runner: e.model.factory.runners["r"]!, env: {} });
+    await e.driver.ensure({ name: sandboxName(t.id, run.id), owner: "o", runner: e.model.factory.runners["r"]!, env: {} });
 
     await e.engine.recover();
     await e.engine.idle();

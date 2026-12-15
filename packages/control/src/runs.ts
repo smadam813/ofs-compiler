@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { ComposeTarget, TurnEvent } from "@ofsc/shared";
 import type { AgentChannel, TurnOutcome, TurnPurpose } from "./agents/channel.js";
 import { EVENT_TEXT_LIMIT, RESULT_TEXT_LIMIT, SetupError, TURN_EVENT_LIMIT } from "./agents/channel.js";
@@ -41,6 +41,9 @@ const ATTEMPTS = 2;
 const capResult = (text: string): string => text.length <= RESULT_TEXT_LIMIT ? text
   : `${text.slice(0, RESULT_TEXT_LIMIT)}\n\n[The answer was cut here: it was ${text.length} characters long and the limit is ${RESULT_TEXT_LIMIT}.]`;
 
+/** What a run's sandbox and volume are labelled with: a hash of its token, which no other run has, in this database or another. */
+const ownerOf = (run: Run): string => createHash("sha256").update(run.token).digest("hex");
+
 interface Failure { kind: string; message: string; sessionId: string | null }
 
 /** One variable the control service places in a run's sandbox; `secret` marks a value that must not be reported. */
@@ -53,8 +56,13 @@ export class RunService {
     return this.deps.store.getOrCreateRun(taskId, scopeKey(scope), worker, () => randomBytes(32).toString("hex"));
   }
 
+  /**
+   * Adds a note to the run's inbox. A note equal to the last one waiting is not added again: a pass that was interrupted
+   * after its note and before the cursor moved is repeated, and must not say the same thing twice.
+   */
   async note(run: Run, text: string): Promise<void> {
     const current = (await this.deps.store.getRun(run.id)) ?? run;
+    if (current.inbox.at(-1) === text) return;
     await this.deps.store.updateRun(run.id, { inbox: [...current.inbox, text] });
   }
 
@@ -79,7 +87,7 @@ export class RunService {
         const worker = model.factory.workers[current.worker];
         const runner = worker && model.factory.runners[worker.runner];
         if (!worker || !runner) throw new TurnFailed(`worker ${current.worker} has no known runner`);
-        await driver.ensure({ name: sandboxName(current.taskId, current.id), runner, env: this.sandboxEnv(current) });
+        await driver.ensure({ name: sandboxName(current.taskId, current.id), owner: ownerOf(current), runner, env: this.sandboxEnv(current) });
         await channel.waitReady(current, limits.readyTimeoutMs, signal);
       } catch (e) {
         if (signal.aborted) { await finish({ ok: false, kind: "cancelled", message: "cancelled" }); throw new TurnCancelled(); }
@@ -135,7 +143,8 @@ export class RunService {
           await finish({ ok: true });
           return { text: capResult(outcome.text), value };
         }
-        await store.updateRun(current.id, { sessionId: outcome.sessionId });
+        // The session now holds the notes and the question, so the retry asks again without the notes.
+        await this.settleInbox(current.id, sent, outcome.sessionId);
         last = { kind: "error", message: "no valid structured answer", sessionId: outcome.sessionId };
         await finish({ ok: false, kind: "error", message: last.message });
         continue;

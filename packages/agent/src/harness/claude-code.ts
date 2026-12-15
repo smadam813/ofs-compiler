@@ -118,6 +118,10 @@ export function createClaudeCode(ctx: HarnessContext, queryFn: QueryFn = query):
             for (const e of eventsOf(m)) onEvent(e);
           } else if (m.type === "result") {
             if (m.subtype === "success") {
+              // A turn that ended on an API error is reported as "success" with is_error set and the error text in result.
+              if (m.is_error === true) {
+                return { ok: false, sessionId, kind: "error", message: String(m.result ?? "") || "the harness reported an error with no text" };
+              }
               if (turn.schema === null) {
                 return { ok: true, sessionId: sessionId ?? "", text: String(m.result ?? ""), structured: null };
               }
