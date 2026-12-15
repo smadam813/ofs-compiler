@@ -144,8 +144,10 @@ describe("AgentHub", () => {
     const ac = new AbortController();
     const waiting = hub.waitReady(run, 5000, ac.signal);
     const settled = waiting.catch((e) => e);
+    expect(hub.pendingWaiters).toBe(1);
     ac.abort();
     expect(await settled).toBeInstanceOf(Error);
+    expect(hub.pendingWaiters).toBe(0);
     // a signal that is already aborted rejects too
     await expect(hub.waitReady(run, 5000, ac.signal)).rejects.toBeInstanceOf(Error);
     // the removed waiter does not fire when the agent later becomes ready
@@ -237,6 +239,21 @@ describe("AgentHub", () => {
     await tick();
     a.send({ type: "result", turnId: t["turnId"], ok: true, sessionId: "s", text: "t", structured: null });
     expect(await p).toMatchObject({ ok: true, text: "t" });
+  });
+
+  test("an init that throws rejects waiters, before and after the agent connects, with step skills and the message", async () => {
+    await hub.close();
+    hub = new AgentHub({ store, init: () => { throw new Error('Cannot read skill "x" of worker "dev"'); }, cancelGraceMs: 50 });
+    port = await hub.listen(0, "127.0.0.1");
+    const before = hub.waitReady(run, 5000).catch((e) => e);
+    const a = await connect();
+    a.send({ type: "hello", protocol: 1 });
+    const err = await before;
+    expect(err).toBeInstanceOf(SetupError);
+    expect(err).toMatchObject({ step: "skills", message: 'Cannot read skill "x" of worker "dev"' });
+    expect(await a.closed).toBe(1011);
+    await expect(hub.waitReady(run, 5000)).rejects.toMatchObject({ step: "skills", message: 'Cannot read skill "x" of worker "dev"' });
+    expect(hub.pendingWaiters).toBe(0);
   });
 
   test("close resolves pending turns as disconnected and rejects pending waiters", async () => {

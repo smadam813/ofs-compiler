@@ -50,6 +50,8 @@ function refuse(socket: Duplex): void {
 export class AgentHub implements AgentChannel {
   private readonly conns = new Map<number, Conn>();
   private readonly waiters = new Set<Waiter>();
+  /** Why the last attempt to build a run's init failed; kept until an init for that run builds again. */
+  private readonly initFailures = new Map<number, SetupError>();
   private readonly wss = new WebSocketServer({ noServer: true });
   private readonly cancelGraceMs: number;
   private server: Server | null = null;
@@ -57,6 +59,9 @@ export class AgentHub implements AgentChannel {
   constructor(private readonly deps: HubDeps) {
     this.cancelGraceMs = deps.cancelGraceMs ?? 10_000;
   }
+
+  /** How many waitReady calls are still pending. */
+  get pendingWaiters(): number { return this.waiters.size; }
 
   listen(port: number, host?: string): Promise<number> {
     const server = createServer((_req, res) => { res.statusCode = 404; res.end(); });
@@ -94,6 +99,8 @@ export class AgentHub implements AgentChannel {
     const conn = this.conns.get(run.id);
     if (conn?.ready) return Promise.resolve();
     if (conn?.failure) return Promise.reject(conn.failure);
+    const initFailure = this.initFailures.get(run.id);
+    if (initFailure) return Promise.reject(initFailure);
     if (signal?.aborted) return Promise.reject(new Error("Waiting for the agent was aborted."));
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
@@ -184,7 +191,14 @@ export class AgentHub implements AgentChannel {
       conn.hello = true;
       let init: InitMessage;
       try { init = this.deps.init(run); }
-      catch { conn.ws.close(1011, "cannot build init"); return; }
+      catch (e) {
+        const failure = new SetupError("skills", (e as Error).message);
+        this.initFailures.set(run.id, failure);
+        this.settleWaiters(run.id, failure);
+        conn.ws.close(1011, "cannot build init");
+        return;
+      }
+      this.initFailures.delete(run.id);
       this.send(conn, init);
       return;
     }
