@@ -35,6 +35,9 @@ const rows: [string, string, string[]][] = [
   ["nested scope staffed by its parent's worker", `worker: foreman\nstart: { to: inner }\nstages:\n  inner:\n    worker: foreman\n    start: { to: x }\n    stages:\n      x: ${leaf("dev", "end")}\n    to: end`, ["OFS125"]],
   ["foreman staffed on a stage inside a nested scope", `worker: foreman\nstart: { to: inner }\nstages:\n  inner:\n    worker: dev\n    start: { to: x }\n    stages:\n      x: ${leaf("foreman", "end")}\n    to: end`, ["OFS125"]],
   ["containment cycle dev > qa > dev", `worker: foreman\nstart: { to: s1 }\nstages:\n  s1:\n    worker: dev\n    start: { to: s2 }\n    stages:\n      s2:\n        worker: qa\n        start: { to: s3 }\n        stages:\n          s3:\n            worker: dev\n            start: { to: z }\n            stages:\n              z: ${leaf("qa", "end")}\n            to: end\n        to: end\n    to: end`, ["OFS125"]],
+  ["root worker unknown", `worker: ghost\nstart: { to: a }\nstages:\n  a: ${leaf("dev", "end")}`, ["OFS120", "OFS121"]],
+  ["nested scope wrapper worker unknown", `worker: foreman\nstart: { to: inner }\nstages:\n  inner:\n    worker: ghost\n    start: { to: x }\n    stages:\n      x: ${leaf("dev", "end")}\n    to: end`, ["OFS121"]],
+  ["wrapper scope's own to targets an unknown stage", `worker: foreman\nstart: { to: inner }\nstages:\n  inner:\n    worker: dev\n    start: { to: x }\n    stages:\n      x: ${leaf("qa", "end")}\n    to:\n      - { stage: nowhere, when: a }\n      - { stage: end, when: b }`, ["OFS123"]],
   ["prompt file missing", `worker: foreman\nstart: { to: a }\nstages:\n  a: { worker: dev, prompt: { file: stages/none.md }, to: end }`, ["OFS126"]],
   ["prompt file escapes the root", `worker: foreman\nstart: { to: a }\nstages:\n  a: { worker: dev, prompt: { file: ../outside.md }, to: end }`, ["OFS126"]],
 ];

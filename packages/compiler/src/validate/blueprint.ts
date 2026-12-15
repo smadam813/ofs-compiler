@@ -80,6 +80,8 @@ export function checkBlueprint(tree: RawTree, diags: Diagnostics): void {
     }
   };
 
+  checkWorker(blueprint, "/blueprint");
+
   // OFS122: stage names are unique across the whole blueprint.
   const seen = new Set<string>();
   // OFS125 edges between workers, and scopes already reported.
