@@ -213,8 +213,28 @@ export function storeContract(name: string, make: () => Promise<Store>): void {
       await expect(s.updateVisit(999, { brief: "b" })).rejects.toThrow(Error);
       await expect(s.updateGate(999, { status: "closed" })).rejects.toThrow(Error);
       await expect(s.deleteTask(999)).resolves.toBeUndefined();
+      await expect(s.getOrCreateRun(999, "", "dev", () => "t")).rejects.toThrow(Error);
+      await expect(s.createVisit(999, "", "pick")).rejects.toThrow(Error);
+      await expect(s.createGate({ taskId: 999, visitId: 1, stage: "pick", name: "g", question: "?", context: "" })).rejects.toThrow(Error);
+      await expect(s.appendEvent(999, "note", {})).rejects.toThrow(Error);
       expect(await s.listTasks()).toEqual([]);
       expect(await s.getTask(999)).toBeNull();
+    });
+
+    test("a returned run's inbox and a returned gate's answers are copies", async () => {
+      const s = await fresh();
+      const t = await s.createTask("p");
+      const r = await s.getOrCreateRun(t.id, "", "dev", () => "t");
+      await s.updateRun(r.id, { inbox: ["one"] });
+      const got = (await s.getRun(r.id))!;
+      got.inbox.push("x");
+      expect((await s.getRun(r.id))!.inbox).toEqual(["one"]);
+      const v = await s.createVisit(t.id, "", "pick");
+      const g = await s.createGate({ taskId: t.id, visitId: v.id, stage: "pick", name: "g", question: "?", context: "" });
+      await s.updateGate(g.id, { answers: ["yes"] });
+      const gate = (await s.openGate(t.id))!;
+      gate.answers.push("x");
+      expect((await s.openGate(t.id))!.answers).toEqual(["yes"]);
     });
   });
 }
