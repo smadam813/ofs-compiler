@@ -1,0 +1,17 @@
+{
+  "name": "@ofsc/compiler",
+  "version": "0.0.0",
+  "type": "module",
+  "bin": {
+    "ofsc": "dist/cli.js"
+  },
+  "main": "dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@ofsc/shared": "*",
+    "ajv": "^8.20.0",
+    "yaml": "^2.9.1"
+  }
+}

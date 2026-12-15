@@ -1,0 +1,10 @@
+description: Node 22 on Debian, for building and testing this repository.
+instanceShape:
+  vcpus: 4
+  memoryGb: 8
+platform:
+  os: linux
+  linux:
+    dockerImage: node:22-bookworm
+setupCommands:
+  - (cd ofs-compiler && npm ci)

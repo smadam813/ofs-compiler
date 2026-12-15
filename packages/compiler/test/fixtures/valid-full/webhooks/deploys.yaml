@@ -1,0 +1,4 @@
+authMode: signature
+signatureScheme: github
+secretName: GITHUB_WEBHOOK_SECRET
+deliveryIdHeader: X-GitHub-Delivery

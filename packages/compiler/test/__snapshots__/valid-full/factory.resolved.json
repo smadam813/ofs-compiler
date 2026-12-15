@@ -1,0 +1,318 @@
+{
+  "resolvedModelVersion": 1,
+  "specVersion": "0.2.0",
+  "name": "acme-engineering",
+  "description": "A factory that uses every feature the compiler understands.",
+  "repositories": [
+    {
+      "owner": "acme",
+      "name": "storefront",
+      "codeForge": "github",
+      "deferred": false
+    },
+    {
+      "owner": "acme",
+      "name": "docs",
+      "codeForge": "github",
+      "deferred": true
+    }
+  ],
+  "foreman": "foreman",
+  "workers": {
+    "engineer": {
+      "name": "engineer",
+      "role": "custom",
+      "description": "Writes the code.",
+      "prompt": "You are an engineer. Make the change and keep the tests passing.\n",
+      "harness": {
+        "type": "claude-code",
+        "model": "qwen-local",
+        "auth": {
+          "source": "environment"
+        },
+        "extensions": {
+          "contextTokens": 1048576,
+          "autoCompactPercent": 40
+        }
+      },
+      "runner": "linux-standard",
+      "secrets": [],
+      "mcpServers": {
+        "docs-search": {
+          "url": "https://mcp.example.com/search"
+        }
+      },
+      "networkPolicy": null,
+      "hooks": [],
+      "requiredRepos": [],
+      "skills": [
+        {
+          "name": "release-notes",
+          "path": "workers/engineer/skills/release-notes"
+        },
+        {
+          "name": "testing",
+          "path": "workers/engineer/skills/testing"
+        }
+      ]
+    },
+    "foreman": {
+      "name": "foreman",
+      "role": "foreman",
+      "description": "Coordinates the work.",
+      "prompt": "You are the foreman. Move each task through the blueprint.\n",
+      "harness": {
+        "type": "claude-code",
+        "model": "qwen-local",
+        "auth": {
+          "source": "environment"
+        },
+        "extensions": {
+          "contextTokens": 1048576,
+          "autoCompactPercent": 40
+        }
+      },
+      "runner": "linux-standard",
+      "secrets": [],
+      "mcpServers": {
+        "docs-search": {
+          "url": "https://mcp.example.com/search"
+        }
+      },
+      "networkPolicy": null,
+      "hooks": [],
+      "requiredRepos": [],
+      "skills": [
+        {
+          "name": "release-notes",
+          "path": "workers/foreman/skills/release-notes"
+        },
+        {
+          "name": "testing",
+          "path": "workers/foreman/skills/testing"
+        }
+      ]
+    },
+    "reviewer": {
+      "name": "reviewer",
+      "role": "custom",
+      "description": "Reviews the code.",
+      "prompt": "You are a reviewer. Read the change and report problems; do not edit files.\n",
+      "harness": {
+        "type": "claude-code",
+        "model": "qwen-local",
+        "auth": {
+          "source": "environment"
+        },
+        "extensions": {
+          "contextTokens": 1048576,
+          "autoCompactPercent": 40,
+          "tools": [
+            "Read",
+            "Grep"
+          ]
+        }
+      },
+      "runner": "linux-standard",
+      "secrets": [],
+      "mcpServers": {
+        "docs-search": {
+          "url": "https://mcp.example.com/search"
+        }
+      },
+      "networkPolicy": null,
+      "hooks": [],
+      "requiredRepos": [],
+      "skills": [
+        {
+          "name": "release-notes",
+          "path": "workers/reviewer/skills/release-notes"
+        },
+        {
+          "name": "testing",
+          "path": "workers/reviewer/skills/testing"
+        }
+      ]
+    }
+  },
+  "runners": {
+    "linux-standard": {
+      "name": "linux-standard",
+      "os": "linux",
+      "image": "node:22-bookworm",
+      "vcpus": 2,
+      "memoryGb": 4,
+      "setupCommands": [
+        "npm ci"
+      ],
+      "computerUse": false
+    },
+    "mac-builder": {
+      "name": "mac-builder",
+      "os": "macos",
+      "macVersion": "15",
+      "setupCommands": [],
+      "computerUse": false
+    }
+  },
+  "blueprint": {
+    "worker": "foreman",
+    "start": [
+      {
+        "stage": "triage"
+      }
+    ],
+    "stages": {
+      "triage": {
+        "kind": "leaf",
+        "name": "triage",
+        "worker": "foreman",
+        "gates": [],
+        "to": [
+          {
+            "stage": "spec",
+            "when": "the task changes behaviour"
+          },
+          {
+            "stage": "build",
+            "when": "the task is a small fix"
+          }
+        ],
+        "prompt": "Read the task and decide whether it needs a specification."
+      },
+      "spec": {
+        "kind": "leaf",
+        "name": "spec",
+        "worker": "foreman",
+        "gates": [
+          {
+            "name": "approve-spec",
+            "prompt": "Show the specification and ask whether to proceed.",
+            "outputs": "approved or changes requested"
+          }
+        ],
+        "to": [
+          {
+            "stage": "build"
+          }
+        ],
+        "prompt": "Write a short specification for the task: the goal, the files to change and how to test it.\n"
+      },
+      "build": {
+        "kind": "scope",
+        "name": "build",
+        "worker": "engineer",
+        "gates": [],
+        "to": [
+          {
+            "stage": "handoff"
+          }
+        ],
+        "scope": {
+          "worker": "engineer",
+          "start": [
+            {
+              "stage": "implement"
+            }
+          ],
+          "stages": {
+            "implement": {
+              "kind": "leaf",
+              "name": "implement",
+              "worker": "engineer",
+              "gates": [],
+              "to": [
+                {
+                  "stage": "review"
+                }
+              ],
+              "prompt": "Implement the change and add tests."
+            },
+            "review": {
+              "kind": "leaf",
+              "name": "review",
+              "worker": "reviewer",
+              "gates": [],
+              "to": [
+                {
+                  "stage": "implement",
+                  "when": "the review found problems"
+                },
+                {
+                  "stage": "end",
+                  "when": "the review passed"
+                }
+              ],
+              "prompt": "Review the change against the specification."
+            }
+          }
+        }
+      },
+      "handoff": {
+        "kind": "leaf",
+        "name": "handoff",
+        "worker": "foreman",
+        "gates": [],
+        "to": [
+          {
+            "stage": "end"
+          }
+        ],
+        "prompt": "Open the pull request and summarise the work."
+      }
+    }
+  },
+  "secretNames": [
+    "GITHUB_WEBHOOK_SECRET"
+  ],
+  "cloudProviders": null,
+  "declared": {
+    "automations": [
+      "pr-review"
+    ],
+    "webhooks": [
+      "deploys"
+    ],
+    "scorers": [
+      "quality"
+    ],
+    "benchmarks": [
+      "engineer-basics"
+    ],
+    "integrations": [
+      "slack"
+    ]
+  },
+  "warnings": [
+    {
+      "code": "OFS250",
+      "message": "Automations are not executed by the Compose target: pr-review (automations/).",
+      "file": "factory.yaml"
+    },
+    {
+      "code": "OFS251",
+      "message": "Webhooks are not executed by the Compose target: deploys (webhooks/).",
+      "file": "factory.yaml"
+    },
+    {
+      "code": "OFS252",
+      "message": "Scorers are not executed by the Compose target: quality (scorers/).",
+      "file": "factory.yaml"
+    },
+    {
+      "code": "OFS253",
+      "message": "Benchmarks are not executed by the Compose target: engineer-basics (benchmarks/).",
+      "file": "factory.yaml"
+    },
+    {
+      "code": "OFS254",
+      "message": "Integrations are not connected by the Compose target: slack.",
+      "file": "factory.yaml"
+    },
+    {
+      "code": "OFS257",
+      "message": "macOS or Windows runner(s) declared but unused: mac-builder.",
+      "file": "runners/mac-builder.yaml"
+    }
+  ]
+}

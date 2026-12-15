@@ -1,0 +1,70 @@
+schemaVersion: "0.2.0"
+name: acme-engineering
+description: A factory that uses every feature the compiler understands.
+repositories:
+  - owner: acme
+    name: storefront
+  - owner: acme
+    name: docs
+    deferred: true
+secrets:
+  - GITHUB_WEBHOOK_SECRET
+mcpServers:
+  docs-search:
+    url: https://mcp.example.com/search
+integrations:
+  - type: slack
+workerDefaults:
+  harness:
+    type: claude-code
+    model: qwen-local
+    x-ofsc:
+      contextTokens: 1048576
+      autoCompactPercent: 40
+  runner: linux-standard
+scorerDefaults:
+  model: qwen-local
+blueprint:
+  worker: foreman
+  start:
+    to: triage
+  stages:
+    triage:
+      worker: foreman
+      prompt: Read the task and decide whether it needs a specification.
+      to:
+        - stage: spec
+          when: the task changes behaviour
+        - stage: build
+          when: the task is a small fix
+    spec:
+      worker: foreman
+      prompt:
+        file: stages/spec.md
+      gates:
+        approve-spec:
+          prompt: Show the specification and ask whether to proceed.
+          outputs: approved or changes requested
+      to: build
+    build:
+      worker: engineer
+      start:
+        to: implement
+      stages:
+        implement:
+          worker: engineer
+          prompt: Implement the change and add tests.
+          to: review
+        review:
+          worker: reviewer
+          prompt: Review the change against the specification.
+          to:
+            - stage: implement
+              when: the review found problems
+            - stage: end
+              when: the review passed
+      to: handoff
+    handoff:
+      worker: foreman
+      prompt: Open the pull request and summarise the work.
+      to: end

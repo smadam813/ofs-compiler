@@ -1,0 +1,63 @@
+schemaVersion: "0.2.0"
+name: ofs-compiler
+description: Improves the ofsc compiler and runtime, one reviewed change at a time.
+codeForges:
+  - github
+repositories:
+  - owner: smadam813
+    name: ofs-compiler
+workerDefaults:
+  harness:
+    type: claude-code
+    model: Qwen3.8-Flash-Next-oQ6e-mtp
+    auth:
+      source: environment
+    x-ofsc:
+      contextTokens: 1048576
+      autoCompactPercent: 40
+  runner: node
+blueprint:
+  worker: foreman
+  start:
+    to: pick
+  stages:
+    pick:
+      worker: foreman
+      outputs: The chosen improvement, why it matters, and an acceptance check a reviewer can run.
+      prompt:
+        file: stages/pick.md
+      gates:
+        improvement_signoff:
+          prompt: Review the chosen improvement and say whether to go ahead.
+          outputs: "'approved' to go ahead, 'another' to choose a different improvement, or 'rejected' to stop."
+      to:
+        - stage: implement
+          when: The human approved the chosen improvement.
+        - stage: pick
+          when: The human asked for a different improvement.
+        - stage: end
+          when: The human rejected making any improvement.
+    implement:
+      worker: engineer
+      inputs: The chosen improvement, the files involved, and the acceptance check.
+      outputs: The branch name, what changed, and a summary of the test output.
+      prompt:
+        file: stages/implement.md
+      to: review
+    review:
+      worker: reviewer
+      inputs: The branch name and the acceptance check.
+      outputs: A verdict of 'approved' or 'changes requested', with reasons.
+      prompt:
+        file: stages/review.md
+      to:
+        - stage: implement
+          when: The reviewer requested changes.
+        - stage: handoff
+          when: The reviewer approved the change.
+    handoff:
+      worker: foreman
+      outputs: The pull request link and a short summary of what was improved.
+      prompt:
+        file: stages/handoff.md
+      to: end

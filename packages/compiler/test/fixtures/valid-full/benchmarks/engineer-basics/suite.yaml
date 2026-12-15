@@ -1,0 +1,5 @@
+name: engineer-basics
+worker: engineer
+tasks:
+  - add-endpoint
+  - fix-typo

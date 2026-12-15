@@ -1,0 +1,151 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import YAML from "yaml";
+import { expect, test } from "vitest";
+import { Diagnostics } from "../src/diagnostics.js";
+import { checkOutDir, emitCompose, renderComposeYaml, renderEnvExample, renderRunnerDockerfile, renderWrapper } from "../src/emit/index.js";
+import { loadFactoryTree } from "../src/load/tree.js";
+import { resolveFactory } from "../src/resolve/index.js";
+import { validateSchemas } from "../src/validate/schema.js";
+import { MINIMAL, listFiles, resolved, writeTree } from "./helpers.js";
+
+function rebuildInto(out: string, files: Record<string, string | null>): string {
+  const diags = new Diagnostics();
+  const tree = loadFactoryTree(writeTree(files), diags);
+  validateSchemas(tree, diags);
+  emitCompose(resolveFactory(tree), tree, out);
+  return out;
+}
+const build = (files: Record<string, string | null>): string => rebuildInto(mkdtempSync(join(tmpdir(), "ofsc-out-")), files);
+
+test("the folder layout", () => {
+  const out = build({ "workers/dev/worker.md": "---\nrunner: lx\n---\nDev\n", "runners/lx.yaml": "platform:\n  linux:\n    dockerImage: node:22\nsetupCommands: [corepack enable]\n",
+                      "skills/notes/SKILL.md": "---\nname: notes\ndescription: n\n---\nBody\n", "skills/notes/assets/data.bin": "\u0000\u0001" });
+  expect(listFiles(out)).toEqual([".env.example", "README.md", "compose.yaml", "factory", "factory.resolved.json",
+    "runners/lx/Dockerfile", "runners/ofsc-default/Dockerfile",
+    "workers/dev/skills/notes/SKILL.md", "workers/dev/skills/notes/assets/data.bin",
+    "workers/foreman/skills/notes/SKILL.md", "workers/foreman/skills/notes/assets/data.bin"]);
+  expect(readFileSync(join(out, "workers/dev/skills/notes/assets/data.bin"))).toEqual(Buffer.from("\u0000\u0001"));
+  expect(statSync(join(out, "factory")).mode & 0o111).not.toBe(0);
+  expect(JSON.parse(readFileSync(join(out, "factory.resolved.json"), "utf8")).name).toBe("mini");
+});
+test("compose.yaml", () => {
+  const c = YAML.parse(renderComposeYaml(resolved({ "factory.yaml": MINIMAL["factory.yaml"]!.replace("name: mini", "name: My Factory"), "workers/dev/worker.md": "---\nrunner: Node.22\n---\nD\n", "runners/Node.22.yaml": "platform:\n  linux:\n    dockerImage: node:22\n" })));
+  expect(c.name).toBe("ofs-my-factory");
+  expect(Object.keys(c.services).sort()).toEqual(["control", "postgres", "runner-node-22", "runner-ofsc-default"]);
+  expect(c.services.control.build).toEqual({ context: "./runtime" });
+  expect(c.services.control.ports).toEqual(["127.0.0.1:7878:7878"]);
+  expect(c.services.control.env_file).toEqual([".env"]);
+  expect(c.services.control.volumes).toEqual(["/var/run/docker.sock:/var/run/docker.sock", "./factory.resolved.json:/ofs/factory.resolved.json:ro", "./workers:/ofs/workers:ro"]);
+  expect(c.services.control.depends_on).toEqual(["postgres"]);
+  expect(c.services.postgres.image).toBe("postgres:17");
+  expect(c.services["runner-node-22"]).toMatchObject({ image: "ofs-my-factory-runner-node-22", build: { context: "./runners/node-22" }, profiles: ["runners"] });
+  for (const s of Object.values<any>(c.services)) expect(s.networks).toEqual(["ofs"]);
+});
+test("only runners in use get an image; no default when every worker has a runner", () => {
+  const c = YAML.parse(renderComposeYaml(resolved({ "factory.yaml": MINIMAL["factory.yaml"] + "  runner: lx\n", "runners/lx.yaml": "platform:\n  linux:\n    dockerImage: node:22\n", "runners/spare.yaml": "platform:\n  linux:\n    dockerImage: python:3\n" })));
+  expect(Object.keys(c.services).filter((k) => k.startsWith("runner-"))).toEqual(["runner-lx"]);
+});
+test("runner Dockerfile", () => {
+  const df = renderRunnerDockerfile({ name: "lx", os: "linux", arch: "aarch64", image: "node:22-bookworm", setupCommands: [], computerUse: false });
+  expect(df.split("\n")[0]).toBe("FROM --platform=linux/arm64 node:22-bookworm");
+  expect(df).toMatch(/apt-get install[^\n]*\bgit\b/); expect(df).toContain("/usr/local/bin/gh");
+  expect(df).toMatch(/useradd[^\n]*\bofs\b/); expect(df.trimEnd().split("\n").at(-1)).toBe("USER ofs");
+  expect(renderRunnerDockerfile({ name: "d", os: "linux", image: "debian:bookworm", setupCommands: [], computerUse: false }).split("\n")[0]).toBe("FROM debian:bookworm");
+});
+test(".env.example", () => expect(renderEnvExample(resolved({ "factory.yaml": MINIMAL["factory.yaml"] + "secrets: [ZED, ALPHA]\n" })).split("\n").filter((l) => l && !l.startsWith("#")))
+  .toEqual(["OFS_MODEL_BASE_URL=", "OFS_MODEL_API_KEY=", "GITHUB_TOKEN=", "ALPHA=", "ZED="]));
+test("wrapper script", () => {
+  const w = renderWrapper(resolved({})); expect(w.startsWith("#!/bin/sh\n")).toBe(true);
+  expect(w).toContain("docker compose --profile runners build"); expect(w).toContain("docker compose up -d");
+  expect(w).toContain("docker compose exec -T control ofs-ctl");
+  for (const cmd of ["up", "down", "submit", "status", "logs", "answer", "route", "retry", "cancel", "delete"]) expect(w).toContain(cmd);
+});
+
+test("output directory safety", () => {
+  const root = writeTree({}); const ok = (dir: string) => { const d = new Diagnostics(); return [checkOutDir(root, dir, d), d.items.map((i) => i.code)]; };
+  expect(ok(root)).toEqual([false, ["OFS300"]]);                      // equal to the tree
+  expect(ok(join(root, "build"))).toEqual([false, ["OFS300"]]);       // inside the tree
+  expect(ok(dirname(root))).toEqual([false, ["OFS300"]]);             // contains the tree
+  const stray = mkdtempSync(join(tmpdir(), "x-")); writeFileSync(join(stray, "notes.txt"), "mine");
+  expect(ok(stray)).toEqual([false, ["OFS300"]]);                     // non-empty, not a previous build
+  expect(ok(join(tmpdir(), "does-not-exist-yet-" + Date.now()))).toEqual([true, []]);
+  const prev = mkdtempSync(join(tmpdir(), "p-")); writeFileSync(join(prev, "factory.resolved.json"), "{}"); writeFileSync(join(prev, "stale.txt"), "old");
+  expect(ok(prev)).toEqual([true, []]);
+});
+test("a rebuild replaces the previous build's files", () => {
+  const out = build({}); writeFileSync(join(out, "stale.txt"), "old"); rebuildInto(out, {}); expect(existsSync(join(out, "stale.txt"))).toBe(false);
+});
+
+test("no YAML anchors in compose.yaml", () => {
+  expect(renderComposeYaml(resolved({}))).not.toMatch(/[&*]a\d/);
+});
+test("setup commands stay out of the runner image", () => {
+  const df = renderRunnerDockerfile({ name: "lx", os: "linux", image: "node:22", setupCommands: ["corepack enable"], computerUse: false });
+  expect(df).not.toContain("corepack");
+});
+test("a runner with no image does not throw", () => {
+  expect(() => renderRunnerDockerfile({ name: "x", os: "linux", setupCommands: [], computerUse: false })).not.toThrow();
+});
+test("symbolic links in a skill are skipped", () => {
+  const root = writeTree({ "skills/notes/SKILL.md": "---\nname: notes\ndescription: n\n---\nBody\n", "skills/notes/real.txt": "r" });
+  const outside = mkdtempSync(join(tmpdir(), "outside-")); writeFileSync(join(outside, "secret.txt"), "s");
+  symlinkSync(outside, join(root, "skills/notes/linkdir")); symlinkSync(join(outside, "secret.txt"), join(root, "skills/notes/link.txt"));
+  const diags = new Diagnostics(); const tree = loadFactoryTree(root, diags);
+  const out = mkdtempSync(join(tmpdir(), "ofsc-out-")); emitCompose(resolveFactory(tree), tree, out);
+  expect(listFiles(out).filter((p) => p.startsWith("workers/foreman/"))).toEqual(["workers/foreman/skills/notes/SKILL.md", "workers/foreman/skills/notes/real.txt"]);
+});
+test("a worker-scoped skill replaces the factory-wide one", () => {
+  const out = build({ "workers/dev/worker.md": "---\n---\nDev\n",
+    "skills/notes/SKILL.md": "---\nname: notes\ndescription: n\n---\nGLOBAL\n",
+    "workers/dev/skills/notes/SKILL.md": "---\nname: notes\ndescription: n\n---\nLOCAL\n" });
+  expect(readFileSync(join(out, "workers/dev/skills/notes/SKILL.md"), "utf8")).toContain("LOCAL");
+  expect(readFileSync(join(out, "workers/foreman/skills/notes/SKILL.md"), "utf8")).toContain("GLOBAL");
+});
+test("checkOutDir sees through links and bad paths", () => {
+  const root = writeTree({}); const check = (dir: string) => { const d = new Diagnostics(); return [checkOutDir(root, dir, d), d.items.map((i) => i.code)]; };
+  const base = mkdtempSync(join(tmpdir(), "lk-"));
+  symlinkSync(root, join(base, "toTree")); mkdirSync(join(root, "sub")); symlinkSync(join(root, "sub"), join(base, "toSub"));
+  expect(check(join(base, "toTree"))).toEqual([false, ["OFS300"]]);
+  expect(check(join(base, "toSub"))).toEqual([false, ["OFS300"]]);
+  symlinkSync(join(base, "nowhere"), join(base, "dangling"));
+  expect(check(join(base, "dangling"))).toEqual([false, ["OFS300"]]);
+  writeFileSync(join(base, "afile"), "x");
+  expect(check(join(base, "afile", "out"))).toEqual([false, ["OFS300"]]);
+});
+test("a rebuild deletes subdirectories and leaves siblings alone", () => {
+  const parent = mkdtempSync(join(tmpdir(), "par-")); const out = join(parent, "out"); const sibling = join(parent, "sibling");
+  mkdirSync(sibling); writeFileSync(join(sibling, "keep.txt"), "k");
+  rebuildInto(out, {}); mkdirSync(join(out, "olddir/deep"), { recursive: true }); writeFileSync(join(out, "olddir/deep/x"), "x");
+  rebuildInto(out, {});
+  expect(existsSync(join(out, "olddir"))).toBe(false);
+  expect(readFileSync(join(sibling, "keep.txt"), "utf8")).toBe("k");
+});
+test("a rebuild keeps the operator's top-level .env and removes stale files", () => {
+  const out = build({}); writeFileSync(join(out, ".env"), "GITHUB_TOKEN=abc\n"); writeFileSync(join(out, "stale.txt"), "old");
+  mkdirSync(join(out, "runners/x"), { recursive: true }); writeFileSync(join(out, "runners/x/.env"), "nested");
+  rebuildInto(out, {});
+  expect(readFileSync(join(out, ".env"), "utf8")).toBe("GITHUB_TOKEN=abc\n");
+  expect(existsSync(join(out, "stale.txt"))).toBe(false);
+  expect(existsSync(join(out, "runners/x"))).toBe(false);
+});
+test("the README says a rebuild keeps .env", () => expect(readFileSync(join(build({}), "README.md"), "utf8")).toMatch(/rebuild keeps `\.env`/));
+test("workers/ exists even when no worker has skills", () => {
+  const out = build({}); expect(statSync(join(out, "workers")).isDirectory()).toBe(true);
+});
+test("the runner Dockerfile switches to root before apt-get", () => {
+  const lines = renderRunnerDockerfile({ name: "lx", os: "linux", image: "node:22", setupCommands: [], computerUse: false }).split("\n");
+  const root = lines.indexOf("USER root"); expect(root).toBeGreaterThan(0);
+  expect(root).toBeLessThan(lines.findIndex((l) => l.includes("apt-get")));
+});
+const caseInsensitiveTmp = (() => {
+  const probe = mkdtempSync(join(tmpdir(), "case-probe-")); return existsSync(probe.replace(/case-probe-/, "CASE-PROBE-"));
+})();
+test.skipIf(!caseInsensitiveTmp)("checkOutDir: a path that differs only in case is the same directory", () => {
+  const root = writeTree({}); const upper = join(dirname(root), basename(root).toUpperCase());
+  const d = new Diagnostics();
+  expect(checkOutDir(root, join(upper, "build"), d)).toBe(false); expect(d.items.map((i) => i.code)).toEqual(["OFS300"]);
+  const d2 = new Diagnostics();
+  expect(checkOutDir(root, upper, d2)).toBe(false); expect(d2.items.map((i) => i.code)).toEqual(["OFS300"]);
+});

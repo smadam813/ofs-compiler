@@ -1,0 +1,10 @@
+description: The standard Linux runner.
+setupCommands:
+  - npm ci
+instanceShape:
+  vcpus: 2
+  memoryGb: 4
+platform:
+  os: linux
+  linux:
+    dockerImage: node:22-bookworm
