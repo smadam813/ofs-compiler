@@ -41,5 +41,5 @@ export function renderComposeYaml(f: ResolvedFactory): string {
     networks: { ofs: {} },
     volumes: { pgdata: {} },
   };
-  return YAML.stringify(doc);
+  return YAML.stringify(doc, { aliasDuplicateObjects: false });
 }

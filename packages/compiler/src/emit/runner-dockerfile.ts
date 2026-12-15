@@ -4,7 +4,8 @@ const GITHUB_CLI_VERSION = "2.62.0";
 
 const PLATFORMS: Record<string, string> = { x86_64: "linux/amd64", aarch64: "linux/arm64" };
 
-/** Renders a runner image: the runner's base image plus git, the GitHub CLI and a non-root user. */
+/** Renders a runner image: the runner's base image plus git, the GitHub CLI and a non-root user.
+ * setupCommands are not included: the runtime runs them at every sandbox start, in the workspace. */
 export function renderRunnerDockerfile(r: ResolvedRunner): string {
   const platform = r.arch !== undefined && PLATFORMS[r.arch] !== undefined ? `--platform=${PLATFORMS[r.arch]} ` : "";
   const lines = [
@@ -22,8 +23,6 @@ export function renderRunnerDockerfile(r: ResolvedRunner): string {
     " && chmod 0755 /usr/local/bin/gh",
     "",
   ];
-  for (const cmd of r.setupCommands) lines.push(`RUN ${cmd.replace(/\r?\n/g, " \\\n")}`);
-  if (r.setupCommands.length > 0) lines.push("");
   lines.push(
     "RUN useradd --create-home ofs",
     "RUN mkdir -p /ofs && chown ofs /ofs",

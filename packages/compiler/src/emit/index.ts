@@ -42,11 +42,22 @@ export function checkOutDir(root: string, outDir: string, diags: Diagnostics): b
   if (realOut === realRoot) return fail("The output directory is the Factory tree.");
   if (within(realOut, realRoot)) return fail("The output directory is inside the Factory tree.");
   if (within(realRoot, realOut)) return fail("The output directory contains the Factory tree.");
-  if (existsSync(realOut)) {
-    let isDir = false;
-    try { isDir = statSync(realOut).isDirectory(); } catch { /* treated as not a directory */ }
-    if (!isDir) return fail("The output path exists and is not a directory.");
-    if (readdirSync(realOut).length > 0 && !existsSync(join(realOut, "factory.resolved.json"))) {
+  // A dangling symbolic link at the path cannot be written through.
+  try {
+    lstatSync(resolve(outDir));
+    try { realpathSync(resolve(outDir)); } catch { return fail("The output path is a symbolic link that points nowhere."); }
+  } catch { /* nothing at the path yet */ }
+  // The nearest existing ancestor (or the path itself) must be a directory.
+  let probe = realOut;
+  while (!existsSync(probe) && dirname(probe) !== probe) probe = dirname(probe);
+  let probeIsDir = false;
+  try { probeIsDir = statSync(probe).isDirectory(); } catch { /* treated as not a directory */ }
+  if (!probeIsDir) return fail("The output path, or a parent of it, exists and is not a directory.");
+  if (probe === realOut) {
+    let entries: string[] | null = null;
+    try { entries = readdirSync(realOut); } catch { /* reported below */ }
+    if (entries === null) return fail("The output directory cannot be read.");
+    if (entries.length > 0 && !existsSync(join(realOut, "factory.resolved.json"))) {
       return fail("The output directory is not empty and is not a previous build (no factory.resolved.json).");
     }
   }
@@ -101,27 +112,27 @@ The \`runtime/\` folder, which holds the control service, is supplied by the bui
 /** Writes the Compose folder. Precondition: no compile errors and checkOutDir returned true. Replaces a previous build. */
 export function emitCompose(f: ResolvedFactory, tree: RawTree, outDir: string): void {
   const out = resolve(outDir);
+  const files = new Map<string, string>();
+  files.set("compose.yaml", renderComposeYaml(f));
+  files.set("factory.resolved.json", JSON.stringify(f, null, 2) + "\n");
+  files.set(".env.example", renderEnvExample(f));
+  files.set("README.md", renderReadme(f));
+  files.set("factory", renderWrapper(f));
+  for (const name of runnersInUse(f)) {
+    const runner: ResolvedRunner = f.runners[name] ?? { ...DEFAULT_RUNNER, setupCommands: [] };
+    files.set(`runners/${slug(name)}/Dockerfile`, renderRunnerDockerfile(runner));
+  }
+
   if (existsSync(out)) {
     for (const name of readdirSync(out)) rmSync(join(out, name), { recursive: true, force: true });
   }
   mkdirSync(out, { recursive: true });
-  const put = (rel: string, content: string): void => {
+  for (const [rel, content] of files) {
     const abs = join(out, rel);
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, content);
-  };
-
-  put("compose.yaml", renderComposeYaml(f));
-  put("factory.resolved.json", JSON.stringify(f, null, 2) + "\n");
-  put(".env.example", renderEnvExample(f));
-  put("README.md", renderReadme(f));
-  put("factory", renderWrapper(f));
-  chmodSync(join(out, "factory"), 0o755);
-
-  for (const name of runnersInUse(f)) {
-    const runner: ResolvedRunner = f.runners[name] ?? { ...DEFAULT_RUNNER, setupCommands: [] };
-    put(`runners/${slug(name)}/Dockerfile`, renderRunnerDockerfile(runner));
   }
+  chmodSync(join(out, "factory"), 0o755);
 
   for (const w of Object.values(f.workers)) {
     const own = tree.workers[w.name]?.skills ?? [];

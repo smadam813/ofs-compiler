@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import YAML from "yaml";
@@ -76,4 +76,49 @@ test("output directory safety", () => {
 });
 test("a rebuild replaces the previous build's files", () => {
   const out = build({}); writeFileSync(join(out, "stale.txt"), "old"); rebuildInto(out, {}); expect(existsSync(join(out, "stale.txt"))).toBe(false);
+});
+
+test("no YAML anchors in compose.yaml", () => {
+  expect(renderComposeYaml(resolved({}))).not.toMatch(/[&*]a\d/);
+});
+test("setup commands stay out of the runner image", () => {
+  const df = renderRunnerDockerfile({ name: "lx", os: "linux", image: "node:22", setupCommands: ["corepack enable"], computerUse: false });
+  expect(df).not.toContain("corepack");
+});
+test("a runner with no image does not throw", () => {
+  expect(() => renderRunnerDockerfile({ name: "x", os: "linux", setupCommands: [], computerUse: false })).not.toThrow();
+});
+test("symbolic links in a skill are skipped", () => {
+  const root = writeTree({ "skills/notes/SKILL.md": "---\nname: notes\ndescription: n\n---\nBody\n", "skills/notes/real.txt": "r" });
+  const outside = mkdtempSync(join(tmpdir(), "outside-")); writeFileSync(join(outside, "secret.txt"), "s");
+  symlinkSync(outside, join(root, "skills/notes/linkdir")); symlinkSync(join(outside, "secret.txt"), join(root, "skills/notes/link.txt"));
+  const diags = new Diagnostics(); const tree = loadFactoryTree(root, diags);
+  const out = mkdtempSync(join(tmpdir(), "ofsc-out-")); emitCompose(resolveFactory(tree), tree, out);
+  expect(listFiles(out).filter((p) => p.startsWith("workers/foreman/"))).toEqual(["workers/foreman/skills/notes/SKILL.md", "workers/foreman/skills/notes/real.txt"]);
+});
+test("a worker-scoped skill replaces the factory-wide one", () => {
+  const out = build({ "workers/dev/worker.md": "---\n---\nDev\n",
+    "skills/notes/SKILL.md": "---\nname: notes\ndescription: n\n---\nGLOBAL\n",
+    "workers/dev/skills/notes/SKILL.md": "---\nname: notes\ndescription: n\n---\nLOCAL\n" });
+  expect(readFileSync(join(out, "workers/dev/skills/notes/SKILL.md"), "utf8")).toContain("LOCAL");
+  expect(readFileSync(join(out, "workers/foreman/skills/notes/SKILL.md"), "utf8")).toContain("GLOBAL");
+});
+test("checkOutDir sees through links and bad paths", () => {
+  const root = writeTree({}); const check = (dir: string) => { const d = new Diagnostics(); return [checkOutDir(root, dir, d), d.items.map((i) => i.code)]; };
+  const base = mkdtempSync(join(tmpdir(), "lk-"));
+  symlinkSync(root, join(base, "toTree")); mkdirSync(join(root, "sub")); symlinkSync(join(root, "sub"), join(base, "toSub"));
+  expect(check(join(base, "toTree"))).toEqual([false, ["OFS300"]]);
+  expect(check(join(base, "toSub"))).toEqual([false, ["OFS300"]]);
+  symlinkSync(join(base, "nowhere"), join(base, "dangling"));
+  expect(check(join(base, "dangling"))).toEqual([false, ["OFS300"]]);
+  writeFileSync(join(base, "afile"), "x");
+  expect(check(join(base, "afile", "out"))).toEqual([false, ["OFS300"]]);
+});
+test("a rebuild deletes subdirectories and leaves siblings alone", () => {
+  const parent = mkdtempSync(join(tmpdir(), "par-")); const out = join(parent, "out"); const sibling = join(parent, "sibling");
+  mkdirSync(sibling); writeFileSync(join(sibling, "keep.txt"), "k");
+  rebuildInto(out, {}); mkdirSync(join(out, "olddir/deep"), { recursive: true }); writeFileSync(join(out, "olddir/deep/x"), "x");
+  rebuildInto(out, {});
+  expect(existsSync(join(out, "olddir"))).toBe(false);
+  expect(readFileSync(join(sibling, "keep.txt"), "utf8")).toBe("k");
 });
