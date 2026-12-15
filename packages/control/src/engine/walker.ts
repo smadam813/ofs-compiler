@@ -118,8 +118,10 @@ async function gates(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
       taskId: p.taskId, visitId: visit.id, stage: cursor.stage, name: def.name, question: def.prompt, context: visit.output ?? "",
     });
   }
-  const opened = (await store.listEvents(p.taskId, 0)).some((e) => e.type === "gate.opened" && e.data["gateId"] === gate.id);
-  if (!opened) await store.appendEvent(p.taskId, "gate.opened", { gateId: gate.id, scope: scopeKey(cursor.scope), stage: cursor.stage, name: def.name });
+  if (!gate.announced) {
+    await store.appendEvent(p.taskId, "gate.opened", { gateId: gate.id, scope: scopeKey(cursor.scope), stage: cursor.stage, name: def.name });
+    await store.updateGate(gate.id, { announced: true });
+  }
   await moveTo(p, { ...cursor, phase: "awaiting" });
   await wait(p);
 }
