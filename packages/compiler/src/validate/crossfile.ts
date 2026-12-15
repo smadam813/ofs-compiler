@@ -1,9 +1,8 @@
 import type { RepoRef } from "@ofsc/shared";
 import type { Diagnostics } from "../diagnostics.js";
 import type { RawTree } from "../load/tree.js";
-import { isRecord } from "./util.js";
+import { isRecord, str } from "./util.js";
 
-const str = (v: unknown): v is string => typeof v === "string" && v !== "";
 
 /** The one worker whose `workerRole` is "foreman", else null (none, or more than one). */
 export function findForeman(tree: RawTree): string | null {

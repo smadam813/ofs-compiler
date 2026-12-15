@@ -3,12 +3,11 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Diagnostics } from "../diagnostics.js";
 import type { RawTree } from "../load/tree.js";
 import { findForeman } from "./crossfile.js";
-import { isRecord } from "./util.js";
+import { isRecord, str } from "./util.js";
 
 export interface ScopeVisit { path: string[]; scope: Record<string, unknown>; depth: number }
 
 const has = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
-const str = (v: unknown): v is string => typeof v === "string" && v !== "";
 
 /** Stages of a scope when `stages` is a mapping, else an empty list. Entries that are not mappings are kept; callers skip them. */
 const stagesOf = (scope: Record<string, unknown>): [string, unknown][] => (isRecord(scope.stages) ? Object.entries(scope.stages) : []);
