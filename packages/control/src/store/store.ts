@@ -25,7 +25,7 @@ export interface Store {
   listVisits(taskId: number): Promise<Visit[]>;
   /** The gate starts open with no answers. */
   createGate(g: Pick<Gate, "taskId" | "visitId" | "stage" | "name" | "question" | "context">): Promise<Gate>;
-  updateGate(id: number, patch: Partial<Pick<Gate, "question" | "answers" | "status">>): Promise<Gate>;
+  updateGate(id: number, patch: Partial<Pick<Gate, "question" | "answers" | "judged" | "status">>): Promise<Gate>;
   openGate(taskId: number): Promise<Gate | null>;
   /** seq rises from 1 per task. */
   appendEvent(taskId: number, type: string, data: Record<string, unknown>): Promise<TaskEvent>;

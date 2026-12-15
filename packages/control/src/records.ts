@@ -59,6 +59,8 @@ export interface Gate {
   question: string;
   context: string;
   answers: string[];
+  /** How many of `answers` the driver has judged. */
+  judged: number;
   status: "open" | "closed";
 }
 

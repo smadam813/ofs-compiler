@@ -128,8 +128,11 @@ async function gates(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
 async function awaiting(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
   const { model, store } = p.deps;
   const gate = await store.openGate(p.taskId);
-  const answer = gate?.answers[gate.answers.length - 1];
-  if (!gate || answer === undefined) { await wait(p); return; }
+  // A gate is recorded before the cursor says "awaiting", so no open gate means it was closed and the cursor write was lost.
+  if (!gate) { await moveTo(p, { ...cursor, phase: "gates", gate: cursor.gate + 1 }); return; }
+  // Only an answer that was not yet judged is judged.
+  if (gate.answers.length <= gate.judged) { await wait(p); return; }
+  const answer = gate.answers[gate.answers.length - 1]!;
 
   const def = stageAt(model, cursor.scope, cursor.stage).gates[cursor.gate];
   if (!def) throw new Error(`stage ${cursor.stage} has no gate at index ${cursor.gate}`);
@@ -139,12 +142,12 @@ async function awaiting(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
   }, p.signal);
 
   if (value.satisfied) {
-    await store.updateGate(gate.id, { status: "closed" });
+    await store.updateGate(gate.id, { status: "closed", judged: gate.answers.length });
     await store.appendEvent(p.taskId, "gate.closed", { gateId: gate.id });
     await moveTo(p, { ...cursor, phase: "gates", gate: cursor.gate + 1 });
     return;
   }
-  if (value.followUp !== "") await store.updateGate(gate.id, { question: value.followUp });
+  await store.updateGate(gate.id, { judged: gate.answers.length, ...(value.followUp !== "" ? { question: value.followUp } : {}) });
   await wait(p);
 }
 

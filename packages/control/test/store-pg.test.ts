@@ -26,7 +26,7 @@ describe.skipIf(!url)("PgStore", () => {
       const rows = await (store as unknown as { pool: { query(q: string): Promise<{ rows: { version: number }[] }> } }).pool.query(
         "select version from schema_migrations order by version",
       );
-      expect(rows.rows.map((r) => r.version)).toEqual([1]);
+      expect(rows.rows.map((r) => r.version)).toEqual([1, 2]);
     } finally {
       await store.close();
     }

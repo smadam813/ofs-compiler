@@ -148,11 +148,12 @@ export function storeContract(name: string, make: () => Promise<Store>): void {
       const v = await s.createVisit(t.id, "", "pick");
       expect(await s.openGate(t.id)).toBeNull();
       const g = await s.createGate({ taskId: t.id, visitId: v.id, stage: "pick", name: "approve", question: "ok?", context: "ctx" });
-      expect(g).toMatchObject({ status: "open", answers: [], question: "ok?", context: "ctx", name: "approve" });
+      expect(g).toMatchObject({ status: "open", answers: [], judged: 0, question: "ok?", context: "ctx", name: "approve" });
       expect(await s.openGate(t.id)).toEqual(g);
       expect(await s.openGate(other.id)).toBeNull();
       const edited = await s.updateGate(g.id, { question: "really?", answers: ["yes", "no"] });
       expect(edited).toMatchObject({ question: "really?", answers: ["yes", "no"], status: "open" });
+      expect(await s.updateGate(g.id, { judged: 2 })).toMatchObject({ judged: 2, answers: ["yes", "no"] });
       await s.updateGate(g.id, { status: "closed" });
       expect(await s.openGate(t.id)).toBeNull();
     });

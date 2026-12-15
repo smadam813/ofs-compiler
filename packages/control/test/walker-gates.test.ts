@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { ResolvedGate } from "@ofsc/shared";
 import { gateAnswerQuestion, gateWhenQuestion, GATE_ANSWER_SCHEMA, GATE_WHEN_SCHEMA } from "../src/prompts.js";
 import { sandboxName } from "../src/sandbox/driver.js";
+import { MemoryStore } from "../src/store/memory.js";
 import { leaf } from "./fakes.js";
 import { nested, scope, setup } from "./walker-env.js";
 
@@ -185,5 +186,45 @@ describe("walk: gates", () => {
     expect((await env.go(id)).status).toBe("waiting");
     expect((await env.store.openGate(id))!.id).toBe(first.id);
     expect(await env.events(id, "gate.opened")).toHaveLength(1);
+  });
+
+  test("an answer that was already judged is not judged again when the task is running at awaiting", async () => {
+    const { env } = gated(gate("review"));
+    env.channel.on("gate_answer", "a", { satisfied: false, followUp: "Which flag?" });
+    const id = await env.start();
+    await env.go(id);
+    await reply(env, id, "rename it");
+    const before = env.channel.calls.length;
+    await env.store.updateTask(id, { status: "running" });
+    const task = await env.go(id);
+    expect(task.status).toBe("waiting");
+    expect(env.channel.calls).toHaveLength(before);
+    const g = (await env.store.openGate(id))!;
+    expect(g).toMatchObject({ judged: 1, question: "Which flag?" });
+  });
+
+  test("a pass interrupted after the gate closed moves on to the next gate without asking again", async () => {
+    class FlakyStore extends MemoryStore {
+      armed = false;
+      override async updateTask(id: number, patch: Parameters<MemoryStore["updateTask"]>[1]) {
+        if (this.armed && patch.cursor?.phase === "gates") { this.armed = false; throw new Error("cursor write lost"); }
+        return super.updateTask(id, patch);
+      }
+    }
+    const store = new FlakyStore();
+    const root = scope("foreman", "a", [leaf("a", "foreman", "b", { gates: [gate("review")] }), leaf("b", "foreman", "end")]);
+    const env = setup(root, [], store);
+    const id = await env.start();
+    await env.go(id);
+    const g = (await store.openGate(id))!;
+    await store.updateGate(g.id, { answers: ["ok"] });
+    await store.updateTask(id, { status: "running" });
+    store.armed = true;
+    await expect(env.go(id)).rejects.toThrow("cursor write lost");
+    expect(await store.openGate(id)).toBeNull();
+    const task = await env.go(id);
+    expect(task.status).toBe("done");
+    expect(env.channel.calls.filter((c) => c.purpose === "gate_answer")).toHaveLength(1);
+    expect(await env.events(id, "gate.closed")).toHaveLength(1);
   });
 });

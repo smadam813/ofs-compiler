@@ -146,13 +146,14 @@ export class MemoryStore implements Store {
       question: g.question,
       context: g.context,
       answers: [],
+      judged: 0,
       status: "open",
     };
     this.gates.set(gate.id, gate);
     return copy(gate);
   }
 
-  async updateGate(id: number, patch: Partial<Pick<Gate, "question" | "answers" | "status">>): Promise<Gate> {
+  async updateGate(id: number, patch: Partial<Pick<Gate, "question" | "answers" | "judged" | "status">>): Promise<Gate> {
     const g = must(this.gates.get(id), "gate", id);
     apply(g, patch);
     return copy(g);
