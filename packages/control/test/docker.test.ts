@@ -15,8 +15,8 @@ interface Seen { method: string; url: string; body: any }
 /** A fake Docker engine on a Unix socket, with containers and volumes in memory. */
 class FakeEngine {
   seen: Seen[] = [];
-  containers = new Map<string, { running: boolean }>();
-  volumes = new Set<string>();
+  containers = new Map<string, { running: boolean; labels?: Record<string, string> }>();
+  volumes = new Map<string, Record<string, string> | undefined>();
   fail: { match: RegExp; status: number; message: string } | null = null;
   raceOnCreate = false;
   private server: http.Server;
@@ -49,7 +49,10 @@ class FakeEngine {
     const u = new URL(url, "http://x");
     const parts = u.pathname.split("/").filter(Boolean).map(decodeURIComponent);
     if (parts[0] === "volumes") {
-      if (method === "POST" && parts[1] === "create") { this.volumes.add(body.Name); return [201, { Name: body.Name }]; }
+      if (method === "POST" && parts[1] === "create") {
+        if (!this.volumes.has(body.Name)) this.volumes.set(body.Name, body.Labels);
+        return [201, { Name: body.Name }];
+      }
       if (method === "DELETE") return this.volumes.delete(parts[1]!) ? [204] : [404, { message: "no such volume" }];
     }
     if (parts[0] === "containers") {
@@ -60,12 +63,12 @@ class FakeEngine {
           this.raceOnCreate = false;
           return [409, { message: "name in use" }];
         }
-        this.containers.set(name, { running: false });
+        this.containers.set(name, { running: false, labels: body.Labels });
         return [201, { Id: "abc" }];
       }
       const c = this.containers.get(parts[1]!);
       if (!c) return [404, { message: "no such container" }];
-      if (method === "GET" && parts[2] === "json") return [200, { State: { Running: c.running } }];
+      if (method === "GET" && parts[2] === "json") return [200, { State: { Running: c.running }, Config: { Labels: c.labels ?? null } }];
       if (method === "POST" && parts[2] === "start") { c.running = true; return [204]; }
       if (method === "POST" && parts[2] === "stop") { if (!c.running) return [304]; c.running = false; return [204]; }
       if (method === "DELETE") { this.containers.delete(parts[1]!); return [204]; }
@@ -101,13 +104,13 @@ describe("DockerSandboxDriver", () => {
       Image: "img:1",
       Env: ["A=1", "SECRET=hunter2"],
       Cmd: ["sleep", "5"],
-      Labels: { "ofs.project": "ofs-x" },
+      Labels: { "ofs.project": "ofs-x", "ofs.spec": expect.stringMatching(/^[0-9a-f]{64}$/) },
       HostConfig: {
         Binds: ["ofs-x-t1-r1:/ofs/run"], NetworkMode: "ofs-x-net", ExtraHosts: ["host.docker.internal:host-gateway"],
         Init: true, NanoCpus: 2e9, Memory: 4 * 2 ** 30,
       },
     });
-    expect(engine.seen.find((s) => s.url === "/volumes/create")!.body).toEqual({ Name: "ofs-x-t1-r1" });
+    expect(engine.seen.find((s) => s.url === "/volumes/create")!.body).toEqual({ Name: "ofs-x-t1-r1", Labels: { "ofs.project": "ofs-x" } });
   });
 
   test("the create body has no limits or command when none are set", async () => {
@@ -118,16 +121,55 @@ describe("DockerSandboxDriver", () => {
     expect(body.HostConfig).not.toHaveProperty("Memory");
   });
 
-  test("ensure starts a stopped container and creates nothing", async () => {
-    engine.containers.set("ofs-x-t1-r1", { running: false });
-    await driver().ensure(spec);
-    expect(engine.calls()).toEqual(["GET /containers/ofs-x-t1-r1/json", "POST /containers/ofs-x-t1-r1/start"]);
+  const recreated = [
+    "GET /containers/ofs-x-t1-r1/json",
+    "DELETE /containers/ofs-x-t1-r1?force=true",
+    "POST /volumes/create",
+    "POST /containers/create?name=ofs-x-t1-r1",
+    "POST /containers/ofs-x-t1-r1/start",
+  ];
+
+  test("ensure does nothing for a running container made from the same spec", async () => {
+    const d = driver();
+    await d.ensure(spec);
+    engine.seen = [];
+    await d.ensure({ ...spec, env: { SECRET: "hunter2", A: "1" } });
+    expect(engine.calls()).toEqual(["GET /containers/ofs-x-t1-r1/json"]);
   });
 
-  test("ensure does nothing for a running container", async () => {
+  test("ensure removes a stopped container and creates and starts a fresh one on the same volume", async () => {
+    const d = driver();
+    await d.ensure(spec);
+    await d.stop("t1-r1");
+    engine.seen = [];
+    await d.ensure(spec);
+    expect(engine.calls()).toEqual(recreated);
+    expect(engine.containers.get("ofs-x-t1-r1")?.running).toBe(true);
+    expect([...engine.volumes.keys()]).toEqual(["ofs-x-t1-r1"]);
+  });
+
+  test("ensure recreates a running container whose env changed, and the new one carries the new env", async () => {
+    const d = driver();
+    await d.ensure(spec);
+    engine.seen = [];
+    await d.ensure({ ...spec, env: { A: "2", SECRET: "hunter2" } });
+    expect(engine.calls()).toEqual(recreated);
+    expect(engine.seen.find((s) => s.url.startsWith("/containers/create"))!.body.Env).toEqual(["A=2", "SECRET=hunter2"]);
+    expect(engine.containers.get("ofs-x-t1-r1")?.running).toBe(true);
+  });
+
+  test("ensure recreates a running container whose image or network changed, or that has no spec label", async () => {
+    await driver().ensure(spec);
+    engine.seen = [];
+    await driver({ ...target, runnerImages: { r: "img:2" } }).ensure(spec);
+    expect(engine.calls()).toEqual(recreated);
+    engine.seen = [];
+    await driver({ ...target, network: "other-net" }).ensure(spec);
+    expect(engine.calls()).toEqual(recreated);
+    engine.seen = [];
     engine.containers.set("ofs-x-t1-r1", { running: true });
     await driver().ensure(spec);
-    expect(engine.calls()).toEqual(["GET /containers/ofs-x-t1-r1/json"]);
+    expect(engine.calls()).toEqual(recreated);
   });
 
   test("ensure after destroy creates a new container on the same volume", async () => {
@@ -141,15 +183,17 @@ describe("DockerSandboxDriver", () => {
     expect(engine.volumes.size).toBe(1);
   });
 
-  test("a create that loses a race with an earlier attempt inspects the container again and starts it", async () => {
+  test("a create that loses a race with another attempt removes the container it lost to and creates its own", async () => {
     engine.raceOnCreate = true;
     await driver().ensure(spec);
-    expect(engine.calls().slice(-3)).toEqual([
+    expect(engine.calls().slice(-4)).toEqual([
       "POST /containers/create?name=ofs-x-t1-r1",
-      "GET /containers/ofs-x-t1-r1/json",
+      "DELETE /containers/ofs-x-t1-r1?force=true",
+      "POST /containers/create?name=ofs-x-t1-r1",
       "POST /containers/ofs-x-t1-r1/start",
     ]);
     expect(engine.containers.get("ofs-x-t1-r1")?.running).toBe(true);
+    expect(engine.containers.get("ofs-x-t1-r1")?.labels?.["ofs.spec"]).toMatch(/^[0-9a-f]{64}$/);
   });
 
   test("stop, destroy and deleteVolume succeed when the thing is already gone", async () => {
@@ -167,7 +211,7 @@ describe("DockerSandboxDriver", () => {
   test("stop of a stopped container (304) is fine, and stop and deleteVolume act on what exists", async () => {
     const d = driver();
     engine.containers.set("ofs-x-t1-r1", { running: true });
-    engine.volumes.add("ofs-x-t1-r1");
+    engine.volumes.set("ofs-x-t1-r1", undefined);
     await d.stop("t1-r1");
     expect(engine.containers.get("ofs-x-t1-r1")?.running).toBe(false);
     await d.stop("t1-r1");
@@ -190,6 +234,15 @@ describe("DockerSandboxDriver", () => {
     expect(e.message).toContain("boom from engine");
     expect(e.message).not.toContain("hunter2");
     expect(JSON.stringify(e)).not.toContain("hunter2");
+  });
+
+  test("a failure to remove a stale container is a DockerError with none of the env values", async () => {
+    engine.containers.set("ofs-x-t1-r1", { running: false });
+    engine.fail = { match: /^DELETE \/containers\//, status: 500, message: "cannot remove" };
+    const e = await driver().ensure(spec).catch((x) => x);
+    expect(e).toBeInstanceOf(DockerError);
+    expect(e.message).toContain("cannot remove");
+    expect(JSON.stringify(e) + e.message).not.toContain("hunter2");
   });
 
   test("an unreachable engine is a DockerError with status 0 naming the socket", async () => {
@@ -228,8 +281,16 @@ describe.skipIf(!process.env.OFS_TEST_DOCKER)("DockerSandboxDriver against a rea
     await d.ensure(s);
     expect(state()).toBe("true");
     expect(has("volume", full)).toBe(true);
+    const id = (): string => docker("inspect", "-f", "{{.Id}}", full);
+    const first = id();
     await d.ensure(s);
     expect(state()).toBe("true");
+    expect(id()).toBe(first);
+    expect(docker("volume", "inspect", "-f", "{{index .Labels \"ofs.project\"}}", full)).toBe(project);
+    await d.ensure({ ...s, env: { A: "2" } });
+    expect(state()).toBe("true");
+    expect(id()).not.toBe(first);
+    expect(docker("inspect", "-f", "{{json .Config.Env}}", full)).toContain("A=2");
     await d.stop(name);
     expect(state()).toBe("false");
     await d.ensure(s);

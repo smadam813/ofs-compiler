@@ -3,7 +3,7 @@ import type { ResolvedRunner } from "@ofsc/shared";
 export interface SandboxSpec { name: string; runner: ResolvedRunner; env: Record<string, string> }
 
 export interface SandboxDriver {
-  /** A running sandbox on this run's volume; creates, recreates or starts as needed. */
+  /** A running sandbox on this run's volume, made from this spec; creates or recreates as needed. */
   ensure(spec: SandboxSpec): Promise<void>;
   /** Each of stop, destroy and deleteVolume is a no-op when there is nothing to act on. */
   stop(name: string): Promise<void>;

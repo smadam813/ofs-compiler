@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import http from "node:http";
 import { RUN_MOUNT, type ComposeTarget } from "@ofsc/shared";
 import type { SandboxDriver, SandboxSpec } from "./driver.js";
@@ -12,6 +13,8 @@ export class DockerError extends Error {
 const REQUEST_TIMEOUT_MS = 30_000;
 const STOP_GRACE_SECONDS = 10;
 const STOP_TIMEOUT_MS = 60_000; // longer than the engine's own grace period
+/** A container's label holding a hash of what it was made from: image, environment, network and command. */
+const SPEC_LABEL = "ofs.spec";
 
 interface Reply { status: number; body: any }
 
@@ -27,25 +30,33 @@ export class DockerSandboxDriver implements SandboxDriver {
     this.command = options.command;
   }
 
+  /**
+   * A running container made from this spec is left alone. Any other container of that name (stopped, or made from an older
+   * image, environment or network) is removed and a fresh one is created and started on the same volume, so a fix to the
+   * environment or a rebuilt image always reaches the sandbox. Set-up runs on every start, so nothing is lost.
+   */
   async ensure(spec: SandboxSpec): Promise<void> {
     const image = this.target.runnerImages[spec.runner.name];
     if (!image) throw new DockerError(`no image for runner "${spec.runner.name}" in the compose target`, 0);
     const name = this.fullName(spec.name);
+    const hash = this.specHash(image, spec.env);
 
-    let state = await this.inspect(name);
-    if (!state) {
-      await this.expect(await this.request("POST", "/volumes/create", { Name: name }), [200, 201], "create volume");
-      const created = await this.request("POST", `/containers/create?name=${encodeURIComponent(name)}`, this.createBody(spec, image, name));
-      if (created.status === 409) {
-        // The container exists already, from an earlier attempt that did not finish.
-        state = await this.inspect(name);
-        if (!state) throw new DockerError(`container ${name} vanished while it was being created`, 404);
-      } else {
-        await this.expect(created, [201], "create container");
-        state = { running: false };
-      }
+    const state = await this.inspect(name);
+    if (state?.running && state.spec === hash) return;
+    if (state) await this.remove(name);
+
+    const volume = { Name: name, Labels: { "ofs.project": this.target.project } };
+    await this.expect(await this.request("POST", "/volumes/create", volume), [200, 201], "create volume");
+    const createPath = `/containers/create?name=${encodeURIComponent(name)}`;
+    const body = this.createBody(spec, image, name, hash);
+    let created = await this.request("POST", createPath, body);
+    if (created.status === 409) {
+      // Another attempt created a container of this name meanwhile; its spec is unknown, so it is replaced.
+      await this.remove(name);
+      created = await this.request("POST", createPath, body);
     }
-    if (!state.running) await this.start(name);
+    await this.expect(created, [201], "create container");
+    await this.start(name);
   }
 
   async stop(name: string): Promise<void> {
@@ -54,8 +65,7 @@ export class DockerSandboxDriver implements SandboxDriver {
   }
 
   async destroy(name: string): Promise<void> {
-    const r = await this.request("DELETE", `/containers/${encodeURIComponent(this.fullName(name))}?force=true`);
-    await this.expect(r, [204, 404], "remove container");
+    await this.remove(this.fullName(name));
   }
 
   async deleteVolume(name: string): Promise<void> {
@@ -67,7 +77,14 @@ export class DockerSandboxDriver implements SandboxDriver {
     return `${this.target.project}-${name}`;
   }
 
-  private createBody(spec: SandboxSpec, image: string, name: string): Record<string, unknown> {
+  /** SHA-256 hex of the image, the environment sorted by name, the network and the command. */
+  private specHash(image: string, env: Record<string, string>): string {
+    const sorted = Object.entries(env).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const what = JSON.stringify({ image, env: sorted, network: this.target.network, command: this.command ?? null });
+    return createHash("sha256").update(what).digest("hex");
+  }
+
+  private createBody(spec: SandboxSpec, image: string, name: string, hash: string): Record<string, unknown> {
     const host: Record<string, unknown> = {
       Binds: [`${name}:${RUN_MOUNT}`],
       NetworkMode: this.target.network,
@@ -79,18 +96,24 @@ export class DockerSandboxDriver implements SandboxDriver {
     const body: Record<string, unknown> = {
       Image: image,
       Env: Object.entries(spec.env).map(([k, v]) => `${k}=${v}`),
-      Labels: { "ofs.project": this.target.project },
+      Labels: { "ofs.project": this.target.project, [SPEC_LABEL]: hash },
       HostConfig: host,
     };
     if (this.command) body.Cmd = this.command;
     return body;
   }
 
-  private async inspect(name: string): Promise<{ running: boolean } | null> {
+  private async inspect(name: string): Promise<{ running: boolean; spec: string | null } | null> {
     const r = await this.request("GET", `/containers/${encodeURIComponent(name)}/json`);
     if (r.status === 404) return null;
     await this.expect(r, [200], "inspect container");
-    return { running: r.body?.State?.Running === true };
+    const spec = r.body?.Config?.Labels?.[SPEC_LABEL];
+    return { running: r.body?.State?.Running === true, spec: typeof spec === "string" ? spec : null };
+  }
+
+  private async remove(name: string): Promise<void> {
+    const r = await this.request("DELETE", `/containers/${encodeURIComponent(name)}?force=true`);
+    await this.expect(r, [204, 404], "remove container");
   }
 
   private async start(name: string): Promise<void> {
