@@ -53,3 +53,16 @@ test("the resolved factory", () => {
     declared: { automations: ["nightly"], webhooks: ["sentry"], scorers: [], benchmarks: [], integrations: ["slack"] } });
   expect(JSON.parse(JSON.stringify(f))).toEqual(f);   // plain JSON, no undefined-vs-missing surprises
 });
+test("deferred is resolved per forge", () => {
+  const f = resolveFactory(tree({
+    "factory.yaml": 'schemaVersion: "0.2.0"\nname: mini\ncodeForges: [github, gitlab]\nrepositories:\n  - { owner: a, name: x, codeForge: github }\n  - { owner: a, name: x, codeForge: gitlab, deferred: true }\n',
+  }));
+  expect(f.repositories).toEqual([{ owner: "a", name: "x", codeForge: "github", deferred: false }, { owner: "a", name: "x", codeForge: "gitlab", deferred: true }]);
+});
+test("a prompt file with a BOM and CRLF resolves like the clean file", () => {
+  const t = tree({
+    "stages/b.md": "﻿Build it.\r\n",
+    "factory.yaml": MINIMAL["factory.yaml"] + "blueprint:\n  worker: foreman\n  start: { to: b }\n  stages:\n    b: { worker: foreman, prompt: { file: stages/b.md }, to: end }\n",
+  });
+  expect(resolveBlueprint(t)!.stages.b).toMatchObject({ prompt: "Build it.\n" });
+});

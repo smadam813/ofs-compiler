@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ResolvedEdge, ResolvedGate, ResolvedScope, ResolvedStage } from "@ofsc/shared";
+import { normaliseText } from "../load/frontmatter.js";
 import type { RawTree } from "../load/tree.js";
 import { isRecord, str } from "../validate/util.js";
 
@@ -21,7 +22,7 @@ function gates(v: unknown): ResolvedGate[] {
 function promptText(root: string, v: unknown): string {
   if (typeof v === "string") return v;
   if (isRecord(v) && str(v.file)) {
-    try { return readFileSync(resolve(root, v.file), "utf8"); } catch { return ""; }
+    try { return normaliseText(readFileSync(resolve(root, v.file), "utf8")); } catch { return ""; }
   }
   return "";
 }

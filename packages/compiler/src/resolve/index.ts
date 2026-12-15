@@ -13,7 +13,7 @@ export function resolveFactory(tree: RawTree): ResolvedFactory {
   const workers = resolveWorkers(tree);
   const rawRepos = Array.isArray(data.repositories) ? data.repositories : [];
   const repositories: ResolvedRepository[] = declaredRepos(tree).map((r) => {
-    const raw = rawRepos.find((x) => isRecord(x) && x.owner === r.owner && x.name === r.name);
+    const raw = rawRepos.find((x) => isRecord(x) && x.owner === r.owner && x.name === r.name && (!str(x.codeForge) || x.codeForge === r.codeForge));
     return { ...r, deferred: isRecord(raw) && raw.deferred === true };
   });
 
