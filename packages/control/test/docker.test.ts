@@ -1,0 +1,249 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import type { ComposeTarget, ResolvedRunner } from "@ofsc/shared";
+import { DockerError, DockerSandboxDriver } from "../src/sandbox/docker.js";
+
+const runner: ResolvedRunner = { name: "r", os: "linux", image: "img", setupCommands: [], computerUse: false };
+const target: ComposeTarget = { target: "compose", project: "ofs-x", network: "ofs-x-net", controlUrl: "ws://control:7879", runnerImages: { r: "img:1" } };
+
+interface Seen { method: string; url: string; body: any }
+
+/** A fake Docker engine on a Unix socket, with containers and volumes in memory. */
+class FakeEngine {
+  seen: Seen[] = [];
+  containers = new Map<string, { running: boolean }>();
+  volumes = new Set<string>();
+  fail: { match: RegExp; status: number; message: string } | null = null;
+  raceOnCreate = false;
+  private server: http.Server;
+  private dir = fs.mkdtempSync(path.join(os.tmpdir(), "ofd-"));
+  socket = path.join(this.dir, "d.sock");
+
+  constructor() {
+    this.server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const raw = Buffer.concat(chunks).toString();
+        const url = req.url ?? "";
+        this.seen.push({ method: req.method ?? "", url, body: raw ? JSON.parse(raw) : undefined });
+        const [status, payload] = this.handle(req.method ?? "", url, raw ? JSON.parse(raw) : undefined);
+        res.writeHead(status, payload === undefined ? {} : { "content-type": "application/json" });
+        res.end(payload === undefined ? "" : JSON.stringify(payload));
+      });
+    });
+  }
+  listen(): Promise<void> { return new Promise((r) => this.server.listen(this.socket, r)); }
+  async close(): Promise<void> {
+    await new Promise((r) => this.server.close(r));
+    fs.rmSync(this.dir, { recursive: true, force: true });
+  }
+  calls(): string[] { return this.seen.map((s) => `${s.method} ${s.url}`); }
+
+  private handle(method: string, url: string, body: any): [number, unknown?] {
+    if (this.fail?.match.test(`${method} ${url}`)) return [this.fail.status, { message: this.fail.message }];
+    const u = new URL(url, "http://x");
+    const parts = u.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    if (parts[0] === "volumes") {
+      if (method === "POST" && parts[1] === "create") { this.volumes.add(body.Name); return [201, { Name: body.Name }]; }
+      if (method === "DELETE") return this.volumes.delete(parts[1]!) ? [204] : [404, { message: "no such volume" }];
+    }
+    if (parts[0] === "containers") {
+      if (method === "POST" && parts[1] === "create") {
+        const name = u.searchParams.get("name")!;
+        if (this.containers.has(name) || this.raceOnCreate) {
+          this.containers.set(name, { running: false });
+          this.raceOnCreate = false;
+          return [409, { message: "name in use" }];
+        }
+        this.containers.set(name, { running: false });
+        return [201, { Id: "abc" }];
+      }
+      const c = this.containers.get(parts[1]!);
+      if (!c) return [404, { message: "no such container" }];
+      if (method === "GET" && parts[2] === "json") return [200, { State: { Running: c.running } }];
+      if (method === "POST" && parts[2] === "start") { c.running = true; return [204]; }
+      if (method === "POST" && parts[2] === "stop") { if (!c.running) return [304]; c.running = false; return [204]; }
+      if (method === "DELETE") { this.containers.delete(parts[1]!); return [204]; }
+    }
+    return [500, { message: `unhandled ${method} ${url}` }];
+  }
+}
+
+let engine: FakeEngine;
+beforeEach(async () => { engine = new FakeEngine(); await engine.listen(); });
+afterEach(async () => { await engine.close(); });
+
+const driver = (t: ComposeTarget = target, opts?: { command?: string[] }) => new DockerSandboxDriver(t, engine.socket, opts);
+const spec = { name: "t1-r1", runner, env: { A: "1", SECRET: "hunter2" } };
+
+describe("DockerSandboxDriver", () => {
+  test("ensure with nothing present creates the volume, creates the container, and starts it, in that order", async () => {
+    await driver().ensure(spec);
+    expect(engine.calls()).toEqual([
+      "GET /containers/ofs-x-t1-r1/json",
+      "POST /volumes/create",
+      "POST /containers/create?name=ofs-x-t1-r1",
+      "POST /containers/ofs-x-t1-r1/start",
+    ]);
+    expect(engine.volumes.has("ofs-x-t1-r1")).toBe(true);
+    expect(engine.containers.get("ofs-x-t1-r1")?.running).toBe(true);
+  });
+
+  test("the create body has the image for the runner, the env, the volume at /ofs/run, the network, the host gateway, and the cpu and memory limits", async () => {
+    await driver(target, { command: ["sleep", "5"] }).ensure({ ...spec, runner: { ...runner, vcpus: 2, memoryGb: 4 } });
+    const create = engine.seen.find((s) => s.url.startsWith("/containers/create"))!;
+    expect(create.body).toEqual({
+      Image: "img:1",
+      Env: ["A=1", "SECRET=hunter2"],
+      Cmd: ["sleep", "5"],
+      Labels: { "ofs.project": "ofs-x" },
+      HostConfig: {
+        Binds: ["ofs-x-t1-r1:/ofs/run"], NetworkMode: "ofs-x-net", ExtraHosts: ["host.docker.internal:host-gateway"],
+        Init: true, NanoCpus: 2e9, Memory: 4 * 2 ** 30,
+      },
+    });
+    expect(engine.seen.find((s) => s.url === "/volumes/create")!.body).toEqual({ Name: "ofs-x-t1-r1" });
+  });
+
+  test("the create body has no limits or command when none are set", async () => {
+    await driver().ensure(spec);
+    const body = engine.seen.find((s) => s.url.startsWith("/containers/create"))!.body;
+    expect(body).not.toHaveProperty("Cmd");
+    expect(body.HostConfig).not.toHaveProperty("NanoCpus");
+    expect(body.HostConfig).not.toHaveProperty("Memory");
+  });
+
+  test("ensure starts a stopped container and creates nothing", async () => {
+    engine.containers.set("ofs-x-t1-r1", { running: false });
+    await driver().ensure(spec);
+    expect(engine.calls()).toEqual(["GET /containers/ofs-x-t1-r1/json", "POST /containers/ofs-x-t1-r1/start"]);
+  });
+
+  test("ensure does nothing for a running container", async () => {
+    engine.containers.set("ofs-x-t1-r1", { running: true });
+    await driver().ensure(spec);
+    expect(engine.calls()).toEqual(["GET /containers/ofs-x-t1-r1/json"]);
+  });
+
+  test("ensure after destroy creates a new container on the same volume", async () => {
+    const d = driver();
+    await d.ensure(spec);
+    await d.destroy("t1-r1");
+    expect(engine.containers.size).toBe(0);
+    expect(engine.volumes.has("ofs-x-t1-r1")).toBe(true);
+    await d.ensure(spec);
+    expect(engine.containers.get("ofs-x-t1-r1")?.running).toBe(true);
+    expect(engine.volumes.size).toBe(1);
+  });
+
+  test("a create that loses a race with an earlier attempt inspects the container again and starts it", async () => {
+    engine.raceOnCreate = true;
+    await driver().ensure(spec);
+    expect(engine.calls().slice(-3)).toEqual([
+      "POST /containers/create?name=ofs-x-t1-r1",
+      "GET /containers/ofs-x-t1-r1/json",
+      "POST /containers/ofs-x-t1-r1/start",
+    ]);
+    expect(engine.containers.get("ofs-x-t1-r1")?.running).toBe(true);
+  });
+
+  test("stop, destroy and deleteVolume succeed when the thing is already gone", async () => {
+    const d = driver();
+    await d.stop("t1-r1");
+    await d.destroy("t1-r1");
+    await d.deleteVolume("t1-r1");
+    expect(engine.calls()).toEqual([
+      "POST /containers/ofs-x-t1-r1/stop?t=10",
+      "DELETE /containers/ofs-x-t1-r1?force=true",
+      "DELETE /volumes/ofs-x-t1-r1",
+    ]);
+  });
+
+  test("stop of a stopped container (304) is fine, and stop and deleteVolume act on what exists", async () => {
+    const d = driver();
+    engine.containers.set("ofs-x-t1-r1", { running: true });
+    engine.volumes.add("ofs-x-t1-r1");
+    await d.stop("t1-r1");
+    expect(engine.containers.get("ofs-x-t1-r1")?.running).toBe(false);
+    await d.stop("t1-r1");
+    await d.deleteVolume("t1-r1");
+    expect(engine.volumes.size).toBe(0);
+  });
+
+  test("a runner with no image is refused before any request", async () => {
+    const e = await driver({ ...target, runnerImages: {} }).ensure(spec).catch((x) => x);
+    expect(e).toBeInstanceOf(DockerError);
+    expect(e.message).toContain("r");
+    expect(engine.seen).toEqual([]);
+  });
+
+  test("an engine error carries the engine's message and none of the env values", async () => {
+    engine.fail = { match: /^POST \/containers\/create/, status: 500, message: "boom from engine" };
+    const e = await driver().ensure(spec).catch((x) => x);
+    expect(e).toBeInstanceOf(DockerError);
+    expect(e.status).toBe(500);
+    expect(e.message).toContain("boom from engine");
+    expect(e.message).not.toContain("hunter2");
+    expect(JSON.stringify(e)).not.toContain("hunter2");
+  });
+
+  test("an unreachable engine is a DockerError with status 0 naming the socket", async () => {
+    const dead = path.join(os.tmpdir(), "ofd-none.sock");
+    const e = await new DockerSandboxDriver(target, dead).ensure(spec).catch((x) => x);
+    expect(e).toBeInstanceOf(DockerError);
+    expect(e.status).toBe(0);
+    expect(e.message).toContain(dead);
+    expect(e.message).not.toContain("hunter2");
+  });
+});
+
+describe.skipIf(!process.env.OFS_TEST_DOCKER)("DockerSandboxDriver against a real engine", () => {
+  const sock = process.env.DOCKER_SOCKET ?? (fs.existsSync("/var/run/docker.sock") ? "/var/run/docker.sock" : path.join(os.homedir(), ".docker/run/docker.sock"));
+  const project = `ofs-test-${Math.random().toString(36).slice(2, 10)}`;
+  const name = "t1-r1";
+  const full = `${project}-${name}`;
+  const real: ComposeTarget = { target: "compose", project, network: project, controlUrl: "ws://control:7879", runnerImages: { r: "busybox" } };
+  const docker = (...args: string[]): string => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, DOCKER_HOST: `unix://${sock}` } }).trim();
+  const has = (kind: "container" | "volume", n: string): boolean => (kind === "container" ? docker("container", "ls", "-a", "--filter", `name=^${n}$`, "--format", "{{.Names}}") : docker("volume", "ls", "--filter", `name=^${n}$`, "--format", "{{.Name}}")).length > 0;
+  const state = (): string => (has("container", full) ? docker("inspect", "-f", "{{.State.Running}}", full) : "none");
+
+  beforeAll(() => {
+    if (!docker("image", "ls", "-q", "busybox")) docker("pull", "busybox");
+    docker("network", "create", project);
+  });
+  afterAll(() => {
+    try { docker("rm", "-f", full); } catch { /* not there */ }
+    try { docker("volume", "rm", full); } catch { /* not there */ }
+    try { docker("network", "rm", project); } catch { /* not there */ }
+  });
+
+  test("ensure, stop, ensure, destroy, ensure, deleteVolume leave the engine in the expected state", async () => {
+    const d = new DockerSandboxDriver(real, sock, { command: ["sleep", "600"] });
+    const s = { name, runner, env: { A: "1" } };
+    await d.ensure(s);
+    expect(state()).toBe("true");
+    expect(has("volume", full)).toBe(true);
+    await d.ensure(s);
+    expect(state()).toBe("true");
+    await d.stop(name);
+    expect(state()).toBe("false");
+    await d.ensure(s);
+    expect(state()).toBe("true");
+    await d.destroy(name);
+    expect(state()).toBe("none");
+    expect(has("volume", full)).toBe(true);
+    await d.ensure(s);
+    expect(state()).toBe("true");
+    await d.destroy(name);
+    await d.deleteVolume(name);
+    expect(has("volume", full)).toBe(false);
+    await d.stop(name);
+    await d.destroy(name);
+    await d.deleteVolume(name);
+  }, 120_000);
+});
