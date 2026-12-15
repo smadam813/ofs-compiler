@@ -31,7 +31,7 @@ function fixture(edit: (f: ResolvedFactory) => void = () => {}) {
 describe("buildInit", () => {
   test("skills are bundled with every regular file, base64-encoded, paths with / separators", () => {
     const { dir, model } = fixture();
-    const init = buildInit(model, dir, run);
+    const init = buildInit(model, dir, run, []);
     expect(init.type).toBe("init");
     expect(init.protocol).toBe(1);
     expect(init.runId).toBe(7);
@@ -41,15 +41,20 @@ describe("buildInit", () => {
     expect(Buffer.from(alpha.files[1]!.base64, "base64").toString()).toBe("nested");
   });
 
+  test("secretNames carries the names it is given", () => {
+    const { dir, model } = fixture();
+    expect(buildInit(model, dir, run, ["DEV_SECRET", "OFS_RUN_TOKEN"]).secretNames).toEqual(["DEV_SECRET", "OFS_RUN_TOKEN"]);
+  });
+
   test("a symbolic link inside a skill is left out", () => {
     const { dir, model } = fixture();
-    const beta = buildInit(model, dir, run).skills.find((s) => s.name === "beta")!;
+    const beta = buildInit(model, dir, run, []).skills.find((s) => s.name === "beta")!;
     expect(beta.files.map((f) => f.path)).toEqual(["SKILL.md"]);
   });
 
   test("a skill folder that does not exist names the skill and the worker", () => {
     const { dir, model } = fixture((f) => { f.workers["dev"]!.skills = [{ name: "ghost", path: "skills/ghost" }]; });
-    expect(() => buildInit(model, dir, run)).toThrow(/ghost.*dev|dev.*ghost/);
+    expect(() => buildInit(model, dir, run, [])).toThrow(/ghost.*dev|dev.*ghost/);
   });
 
   test("repositories are the non-deferred ones plus requiredRepos, each once", () => {
@@ -57,12 +62,12 @@ describe("buildInit", () => {
       f.repositories = [{ ...repo("a"), deferred: false }, { ...repo("late"), deferred: true }, { ...repo("b"), deferred: false }];
       f.workers["dev"]!.requiredRepos = [repo("b"), repo("late")];
     });
-    expect(buildInit(model, dir, run).repositories).toEqual([repo("a"), repo("b"), repo("late")]);
+    expect(buildInit(model, dir, run, []).repositories).toEqual([repo("a"), repo("b"), repo("late")]);
   });
 
   test("absent harness extensions become null and the worker's prompt is promptAppend", () => {
     const { dir, model } = fixture((f) => { f.runners["r"]!.setupCommands = ["npm ci"]; });
-    const h = buildInit(model, dir, run);
+    const h = buildInit(model, dir, run, []);
     expect(h.harness).toEqual({
       type: "claude-code", model: "m", promptAppend: "You are dev.",
       tools: null, contextTokens: null, autoCompactPercent: null, mcpServers: {},
@@ -74,7 +79,7 @@ describe("buildInit", () => {
     const { dir, model } = fixture((f) => {
       f.workers["dev"]!.harness.extensions = { tools: ["Read"], contextTokens: 5, autoCompactPercent: 40 };
     });
-    const h = buildInit(model, dir, run).harness;
+    const h = buildInit(model, dir, run, []).harness;
     expect([h.tools, h.contextTokens, h.autoCompactPercent]).toEqual([["Read"], 5, 40]);
   });
 });

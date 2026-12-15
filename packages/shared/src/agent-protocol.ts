@@ -13,7 +13,10 @@ export interface HarnessConfig {
 }
 export interface InitMessage {
   type: "init"; protocol: 1; runId: number; worker: string;
-  repositories: RepoRef[]; setupCommands: string[]; skills: SkillBundle[]; harness: HarnessConfig;
+  repositories: RepoRef[]; setupCommands: string[];
+  /** Names of the sandbox's variables whose values are secrets; the agent keeps those values out of what it reports. */
+  secretNames: string[];
+  skills: SkillBundle[]; harness: HarnessConfig;
 }
 export interface TurnMessage {
   type: "turn"; turnId: string; prompt: string; sessionId: string | null;
@@ -89,6 +92,7 @@ export function parseControlMessage(raw: string): ControlMessage | null {
       return m.protocol === AGENT_PROTOCOL && isNum(m.runId) && isStr(m.worker)
         && Array.isArray(m.repositories) && m.repositories.every(isRepoRef)
         && isStrArray(m.setupCommands)
+        && isStrArray(m.secretNames)
         && Array.isArray(m.skills) && m.skills.every(isSkillBundle)
         && isHarnessConfig(m.harness)
         ? (m as unknown as InitMessage) : null;

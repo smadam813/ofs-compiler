@@ -12,7 +12,7 @@ const harnessConfig: HarnessConfig = {
   contextTokens: null, autoCompactPercent: null, mcpServers: {},
 };
 const initMsg: InitMessage = {
-  type: "init", protocol: 1, runId: 1, worker: "w", repositories: [], setupCommands: [], skills: [], harness: harnessConfig,
+  type: "init", protocol: 1, runId: 1, worker: "w", repositories: [], setupCommands: [], secretNames: [], skills: [], harness: harnessConfig,
 };
 const turnMsg = (turnId: string) => ({ type: "turn", turnId, prompt: "p", sessionId: null, schema: null, maxTurns: 3 });
 
@@ -289,6 +289,21 @@ describe("prepareFromEnv", () => {
     expect(err).toBeInstanceOf(SetupFailure);
     expect((err as SetupFailure).step).toBe("harness");
     expect((err as SetupFailure).message).toContain(name);
+  });
+
+  test("the secret names from init reach cloning and the set-up commands", async () => {
+    const seen: string[][] = [];
+    const prepare = prepareFromEnv(
+      { OFS_MODEL_BASE_URL: "http://m", OFS_MODEL_API_KEY: "k" },
+      {
+        cloneRepositories: async (_r, _p, _e, names) => { seen.push(names); },
+        runSetupCommands: async (_c, _p, env, names) => { seen.push(names); return env; },
+        installSkills: () => null,
+        createHarness: () => new FakeHarness(),
+      },
+    );
+    await prepare({ ...initMsg, secretNames: ["A_SECRET", "OFS_RUN_TOKEN"] });
+    expect(seen).toEqual([["A_SECRET", "OFS_RUN_TOKEN"], ["A_SECRET", "OFS_RUN_TOKEN"]]);
   });
 
   test("the run token and control URL are not in the harness's base environment", async () => {

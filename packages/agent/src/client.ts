@@ -195,8 +195,8 @@ export function prepareFromEnv(
       if (v !== undefined && k !== "OFS_RUN_TOKEN" && k !== "OFS_CONTROL_URL") inherited[k] = v;
     }
     const startEnv = { ...inherited, ...gitEnv(init.worker, env.GITHUB_TOKEN) };
-    await d.cloneRepositories(init.repositories, paths, startEnv);
-    const baseEnv = await d.runSetupCommands(init.setupCommands, paths, startEnv);
+    await d.cloneRepositories(init.repositories, paths, startEnv, init.secretNames);
+    const baseEnv = await d.runSetupCommands(init.setupCommands, paths, startEnv, init.secretNames);
     const pluginDir = d.installSkills(init.skills, paths);
     return d.createHarness({
       config: init.harness, cwd: harnessCwd(init.repositories, paths), configDir: paths.configDir,

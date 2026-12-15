@@ -11,7 +11,7 @@ import { MemoryStore } from "../src/store/memory.js";
 
 const req: TurnRequest = { purpose: "stage", stage: "a", prompt: "go", sessionId: null, schema: null, maxTurns: 3 };
 const fakeInit = (run: Run): InitMessage => ({
-  type: "init", protocol: 1, runId: run.id, worker: run.worker, repositories: [], setupCommands: [], skills: [],
+  type: "init", protocol: 1, runId: run.id, worker: run.worker, repositories: [], setupCommands: [], secretNames: [], skills: [],
   harness: { type: "claude-code", model: "m", promptAppend: "", tools: null, contextTokens: null, autoCompactPercent: null, mcpServers: {} },
 });
 

@@ -9,6 +9,7 @@ const controlSamples: ControlMessage[] = [
     type: "init", protocol: 1, runId: 7, worker: "builder",
     repositories: [{ owner: "o", name: "r", codeForge: "github" }],
     setupCommands: ["npm ci"],
+    secretNames: ["GITHUB_TOKEN", "OFS_RUN_TOKEN"],
     skills: [{ name: "s", files: [{ path: "SKILL.md", base64: "aGk=" }] }],
     harness: {
       type: "claude-code", model: "m", promptAppend: "", tools: null,
@@ -58,6 +59,9 @@ test("fields of the wrong type are rejected", () => {
   const badHarness = JSON.stringify({ ...controlSamples[0], harness: { type: "x" } });
   expect(parseControlMessage(badHarness)).toBeNull();
   expect(parseControlMessage(JSON.stringify({ ...controlSamples[0], protocol: 2 }))).toBeNull();
+  expect(parseControlMessage(JSON.stringify({ ...controlSamples[0], secretNames: [1] }))).toBeNull();
+  const { secretNames: _, ...withoutNames } = controlSamples[0] as Record<string, unknown>;
+  expect(parseControlMessage(JSON.stringify(withoutNames))).toBeNull();
   expect(parseAgentMessage('{"type":"setup_failed","step":"nope","message":"m"}')).toBeNull();
   expect(parseAgentMessage('{"type":"event","turnId":"t","event":{"kind":"x","text":"t"}}')).toBeNull();
   expect(parseAgentMessage('{"type":"result","turnId":"t","ok":false,"sessionId":null,"kind":"weird","message":"m"}')).toBeNull();

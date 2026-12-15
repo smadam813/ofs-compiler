@@ -43,7 +43,8 @@ export async function start(env: Record<string, string | undefined>, overrides: 
     if (overrides.store) closers.push(() => store.close());
 
     const driver = overrides.driver ?? new DockerSandboxDriver(target);
-    const hub = new AgentHub({ store, init: (run) => buildInit(model, config.factoryDir, run) });
+    // init is called only once an agent connects, after runs is built.
+    const hub = new AgentHub({ store, init: (run) => buildInit(model, config.factoryDir, run, runs.secretNames(run)) });
     const runs = new RunService({
       store, driver, channel: hub, secrets: new EnvSecretProvider(env), model, target, limits: config.limits,
     });

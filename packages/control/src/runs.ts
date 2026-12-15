@@ -41,6 +41,9 @@ const ATTEMPTS = 2;
 
 interface Failure { kind: string; message: string; sessionId: string | null }
 
+/** One variable the control service places in a run's sandbox; `secret` marks a value that must not be reported. */
+interface SandboxVariable { name: string; value: string | undefined; secret: boolean }
+
 export class RunService {
   constructor(private readonly deps: RunServiceDeps) {}
 
@@ -149,19 +152,29 @@ export class RunService {
   }
 
   sandboxEnv(run: Run): Record<string, string> {
+    const env: Record<string, string> = {};
+    for (const v of this.sandboxVariables(run)) if (v.value !== undefined) env[v.name] = v.value;
+    return env;
+  }
+
+  /** The names of the variables in this run's sandbox that hold a secret and have a value, each once. */
+  secretNames(run: Run): string[] {
+    return [...new Set(this.sandboxVariables(run).filter((v) => v.secret && v.value !== undefined).map((v) => v.name))];
+  }
+
+  /** In the order they are written: the worker's secrets, then GITHUB_TOKEN, then the fixed keys, which no secret can overwrite. */
+  private sandboxVariables(run: Run): SandboxVariable[] {
     const { secrets, model, target } = this.deps;
     const worker = model.factory.workers[run.worker];
-    const env: Record<string, string> = {};
-    const put = (name: string, value: string | undefined): void => { if (value !== undefined) env[name] = value; };
-    for (const name of worker?.secrets ?? []) put(name, secrets.get(name));
-    put("GITHUB_TOKEN", secrets.get("GITHUB_TOKEN"));
-    // The fixed keys come last, so a worker secret of the same name cannot overwrite them.
-    env.OFS_CONTROL_URL = target.controlUrl;
-    env.OFS_RUN_TOKEN = run.token;
-    put("OFS_MODEL_BASE_URL", secrets.get("OFS_MODEL_BASE_URL"));
     const auth = worker?.harness.auth;
-    put("OFS_MODEL_API_KEY", auth?.source === "secret" ? secrets.get(auth.secretName) : secrets.get("OFS_MODEL_API_KEY"));
-    return env;
+    return [
+      ...(worker?.secrets ?? []).map((name) => ({ name, value: secrets.get(name), secret: true })),
+      { name: "GITHUB_TOKEN", value: secrets.get("GITHUB_TOKEN"), secret: true },
+      { name: "OFS_CONTROL_URL", value: target.controlUrl, secret: false },
+      { name: "OFS_RUN_TOKEN", value: run.token, secret: true },
+      { name: "OFS_MODEL_BASE_URL", value: secrets.get("OFS_MODEL_BASE_URL"), secret: false },
+      { name: "OFS_MODEL_API_KEY", value: auth?.source === "secret" ? secrets.get(auth.secretName) : secrets.get("OFS_MODEL_API_KEY"), secret: true },
+    ];
   }
 
   async stopAll(taskId: number): Promise<void> {

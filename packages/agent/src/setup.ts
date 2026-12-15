@@ -48,8 +48,15 @@ export function checkoutDir(repo: RepoRef, all: RepoRef[]): string {
   return shared ? `${repo.owner}-${repo.name}` : repo.name;
 }
 
-const redact = (text: string, secret: string | undefined): string =>
-  secret ? text.split(secret).join("***") : text;
+/** Values shorter than this are not redacted: they would match ordinary text. */
+export const MIN_REDACTED_LENGTH = 6;
+
+/** Replaces the value of each named variable of env, when it has MIN_REDACTED_LENGTH characters or more, with ***. */
+export function redactor(env: Record<string, string>, names: string[]): (text: string) => string {
+  const values = [...new Set(names.map((n) => env[n]).filter((v): v is string => v !== undefined && v.length >= MIN_REDACTED_LENGTH))]
+    .sort((a, b) => b.length - a.length);   // longest first, so a value inside another is not left half-shown
+  return (text) => values.reduce((t, v) => t.split(v).join("***"), text);
+}
 
 function runGit(args: string[], cwd: string, env: Record<string, string>): Promise<{ code: number; stderr: string }> {
   return new Promise((resolve) => {
@@ -61,10 +68,12 @@ function runGit(args: string[], cwd: string, env: Record<string, string>): Promi
   });
 }
 
+/** secretNames: variables of env whose values are kept out of a failure message. */
 export async function cloneRepositories(
-  repos: RepoRef[], paths: Paths, env: Record<string, string>,
+  repos: RepoRef[], paths: Paths, env: Record<string, string>, secretNames: string[],
   urlFor: (r: RepoRef) => string = (r) => `https://github.com/${r.owner}/${r.name}.git`,
 ): Promise<void> {
+  const redact = redactor(env, secretNames);
   for (const repo of repos) {
     checkName("clone", "repository owner", repo.owner, false);
     checkName("clone", "repository name", repo.name, false);
@@ -78,7 +87,7 @@ export async function cloneRepositories(
     const result = await runGit(["clone", "--", urlFor(repo), partial], paths.workspace, env);
     if (result.code !== 0) {
       fs.rmSync(partial, { recursive: true, force: true });
-      throw new SetupFailure("clone", `cloning ${repo.owner}/${repo.name} failed: ${redact(result.stderr, env.GITHUB_TOKEN).trim()}`);
+      throw new SetupFailure("clone", `cloning ${repo.owner}/${repo.name} failed: ${redact(result.stderr).trim()}`);
     }
     // A folder without .git (from an older interrupted run) must not block the rename.
     fs.rmSync(dir, { recursive: true, force: true });
@@ -86,8 +95,9 @@ export async function cloneRepositories(
   }
 }
 
+/** secretNames: variables of env whose values are kept out of a failure message. */
 export async function runSetupCommands(
-  commands: string[], paths: Paths, env: Record<string, string>,
+  commands: string[], paths: Paths, env: Record<string, string>, secretNames: string[],
 ): Promise<Record<string, string>> {
   if (commands.length === 0) return env;
   fs.mkdirSync(paths.workspace, { recursive: true });
@@ -106,7 +116,7 @@ export async function runSetupCommands(
       child.on("close", (code) => resolve({ code, output }));
     });
     if (code !== 0) {
-      throw new SetupFailure("setup", `set-up commands failed (exit ${code}): ${redact(output, env.GITHUB_TOKEN).slice(-2000)}`);
+      throw new SetupFailure("setup", `set-up commands failed (exit ${code}): ${redactor(env, secretNames)(output).slice(-2000)}`);
     }
     if (!fs.existsSync(envFile)) {
       throw new SetupFailure("setup", "the set-up commands ended the shell before the environment could be read");

@@ -266,6 +266,26 @@ describe("RunService", () => {
     expect(svc.sandboxEnv(run).OFS_MODEL_API_KEY).toBe("special");
   });
 
+  test("secretNames names every secret in sandboxEnv: the worker's secrets, GITHUB_TOKEN, the model key and the run token", async () => {
+    const { svc, store } = setup({ secretsOf: ["DEV_SECRET", "MISSING"], env: { DEV_SECRET: "dev-val", GITHUB_TOKEN: "gh-token" } });
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    const names = svc.secretNames(run);
+    expect([...names].sort()).toEqual(["DEV_SECRET", "GITHUB_TOKEN", "OFS_MODEL_API_KEY", "OFS_RUN_TOKEN"]);
+    const env = svc.sandboxEnv(run);
+    for (const n of names) expect(env).toHaveProperty(n);
+    // Every value in the sandbox other than the URLs is one a name points at.
+    const plain = new Set(["OFS_CONTROL_URL", "OFS_MODEL_BASE_URL"]);
+    for (const k of Object.keys(env)) if (!plain.has(k)) expect(names).toContain(k);
+  });
+
+  test("secretNames leaves out GITHUB_TOKEN when it is not set", async () => {
+    const { svc, store } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    expect(svc.secretNames(run)).not.toContain("GITHUB_TOKEN");
+  });
+
   test("a secret the provider has no value for is left out", async () => {
     const { svc, store } = setup({ secretsOf: ["MISSING"] });
     const t = await store.createTask("p");

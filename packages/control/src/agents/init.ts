@@ -24,8 +24,11 @@ function readSkill(factoryDir: string, worker: string, skill: { name: string; pa
   return { name: skill.name, files };
 }
 
-/** Reads the worker's skills from <factoryDir>/<skill.path>, every regular file, recursively; symbolic links are skipped. */
-export function buildInit(model: FactoryModel, factoryDir: string, run: Run): InitMessage {
+/**
+ * Reads the worker's skills from <factoryDir>/<skill.path>, every regular file, recursively; symbolic links are skipped.
+ * secretNames: the names of the run's sandbox variables that hold secrets (RunService.secretNames).
+ */
+export function buildInit(model: FactoryModel, factoryDir: string, run: Run, secretNames: string[]): InitMessage {
   const worker = Object.hasOwn(model.factory.workers, run.worker) ? model.factory.workers[run.worker] : undefined;
   if (!worker) throw new Error(`Run ${run.id} names unknown worker "${run.worker}"`);
   const runner = Object.hasOwn(model.factory.runners, worker.runner) ? model.factory.runners[worker.runner] : undefined;
@@ -46,6 +49,7 @@ export function buildInit(model: FactoryModel, factoryDir: string, run: Run): In
     type: "init", protocol: AGENT_PROTOCOL, runId: run.id, worker: run.worker,
     repositories,
     setupCommands: [...runner.setupCommands],
+    secretNames: [...secretNames],
     skills: worker.skills.map((s) => readSkill(factoryDir, worker.name, s)),
     harness: {
       type: worker.harness.type, model: worker.harness.model, promptAppend: worker.prompt,

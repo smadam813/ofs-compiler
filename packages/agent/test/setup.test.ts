@@ -44,22 +44,22 @@ const urlFor = (r: RepoRef) => path.join(tmp, "remotes", r.owner, `${r.name}.git
 describe("cloneRepositories", () => {
   test("cloneRepositories clones each repository into the workspace", async () => {
     bare("o", "a"); bare("o", "b");
-    await cloneRepositories([repo("o", "a"), repo("o", "b")], paths, env, urlFor);
+    await cloneRepositories([repo("o", "a"), repo("o", "b")], paths, env, [], urlFor);
     expect(fs.readFileSync(path.join(paths.workspace, "a", "README.md"), "utf8")).toBe("o/a\n");
     expect(fs.existsSync(path.join(paths.workspace, "b", ".git"))).toBe(true);
   });
 
   test("an empty list still creates the workspace", async () => {
-    await cloneRepositories([], paths, env, urlFor);
+    await cloneRepositories([], paths, env, [], urlFor);
     expect(fs.statSync(paths.workspace).isDirectory()).toBe(true);
   });
 
   test("an existing checkout is left as it is, local changes included", async () => {
     bare("o", "a");
-    await cloneRepositories([repo("o", "a")], paths, env, urlFor);
+    await cloneRepositories([repo("o", "a")], paths, env, [], urlFor);
     const file = path.join(paths.workspace, "a", "README.md");
     fs.writeFileSync(file, "changed\n");
-    await cloneRepositories([repo("o", "a")], paths, env, urlFor);
+    await cloneRepositories([repo("o", "a")], paths, env, [], urlFor);
     expect(fs.readFileSync(file, "utf8")).toBe("changed\n");
   });
 
@@ -68,7 +68,7 @@ describe("cloneRepositories", () => {
     const partial = path.join(paths.workspace, "a.partial");
     fs.mkdirSync(partial, { recursive: true });
     fs.writeFileSync(path.join(partial, "junk"), "x");
-    await cloneRepositories([repo("o", "a")], paths, env, urlFor);
+    await cloneRepositories([repo("o", "a")], paths, env, [], urlFor);
     expect(fs.existsSync(partial)).toBe(false);
     expect(fs.existsSync(path.join(paths.workspace, "a", "junk"))).toBe(false);
     expect(fs.existsSync(path.join(paths.workspace, "a", "README.md"))).toBe(true);
@@ -78,7 +78,7 @@ describe("cloneRepositories", () => {
     bare("x", "app"); bare("y", "app");
     const repos = [repo("x", "app"), repo("y", "app")];
     expect(repos.map((r) => checkoutDir(r, repos))).toEqual(["x-app", "y-app"]);
-    await cloneRepositories(repos, paths, env, urlFor);
+    await cloneRepositories(repos, paths, env, [], urlFor);
     expect(fs.readFileSync(path.join(paths.workspace, "x-app", "README.md"), "utf8")).toBe("x/app\n");
     expect(fs.readFileSync(path.join(paths.workspace, "y-app", "README.md"), "utf8")).toBe("y/app\n");
   });
@@ -92,7 +92,7 @@ describe("cloneRepositories", () => {
     const inside = path.join(paths.workspace, "sentinel");
     fs.writeFileSync(outside, "x"); fs.writeFileSync(inside, "x");
     const before = fs.readdirSync(tmp).sort();
-    const err = await cloneRepositories([repo("o", "fine"), repo(owner, name)], paths, env, urlFor).then(() => null, (e: unknown) => e);
+    const err = await cloneRepositories([repo("o", "fine"), repo(owner, name)], paths, env, [], urlFor).then(() => null, (e: unknown) => e);
     expect(err).toBeInstanceOf(SetupFailure);
     expect((err as SetupFailure).step).toBe("clone");
     expect(fs.existsSync(outside) && fs.existsSync(inside)).toBe(true);
@@ -104,7 +104,7 @@ describe("cloneRepositories", () => {
   test("a clone that fails is a SetupFailure with step clone, and the token's value is not in the message", async () => {
     const token = "ghp_FAKE_TOKEN_VALUE";
     const bad = () => `file://${path.join(tmp, "missing", token)}`;
-    const err = await cloneRepositories([repo("o", "a")], paths, { ...env, GITHUB_TOKEN: token }, bad)
+    const err = await cloneRepositories([repo("o", "a")], paths, { ...env, GITHUB_TOKEN: token }, ["GITHUB_TOKEN"], bad)
       .then(() => null, (e: unknown) => e);
     expect(err).toBeInstanceOf(SetupFailure);
     const f = err as SetupFailure;
@@ -116,11 +116,11 @@ describe("cloneRepositories", () => {
 
 describe("runSetupCommands", () => {
   test("no commands returns the environment unchanged", async () => {
-    expect(await runSetupCommands([], paths, env)).toBe(env);
+    expect(await runSetupCommands([], paths, env, [])).toBe(env);
   });
 
   test("runSetupCommands returns variables the commands exported", async () => {
-    const out = await runSetupCommands(["export FOO=bar", "export PATH=/x:$PATH"], paths, env);
+    const out = await runSetupCommands(["export FOO=bar", "export PATH=/x:$PATH"], paths, env, []);
     expect(out.FOO).toBe("bar");
     expect(out.PATH).toBe(`/x:${env.PATH}`);
     for (const k of ["_", "SHLVL", "PWD", "OLDPWD"]) expect(out).not.toHaveProperty(k);
@@ -128,17 +128,17 @@ describe("runSetupCommands", () => {
 
   test("commands run in the workspace, in one shell, in order", async () => {
     fs.mkdirSync(path.join(paths.workspace, "sub"), { recursive: true });
-    await runSetupCommands(["cd sub", "pwd > out.txt"], paths, env);
+    await runSetupCommands(["cd sub", "pwd > out.txt"], paths, env, []);
     expect(fs.readFileSync(path.join(paths.workspace, "sub", "out.txt"), "utf8").trim()).toBe(path.join(paths.workspace, "sub"));
   });
 
   test("the workspace is created when missing", async () => {
-    await runSetupCommands(["true"], paths, env);
+    await runSetupCommands(["true"], paths, env, []);
     expect(fs.statSync(paths.workspace).isDirectory()).toBe(true);
   });
 
   test("a failing command stops the rest and is a SetupFailure with step setup and its output", async () => {
-    const err = await runSetupCommands(["echo before", "echo oops >&2; false", "touch after.txt"], paths, env)
+    const err = await runSetupCommands(["echo before", "echo oops >&2; false", "touch after.txt"], paths, env, [])
       .then(() => null, (e: unknown) => e);
     expect(err).toBeInstanceOf(SetupFailure);
     expect((err as SetupFailure).step).toBe("setup");
@@ -147,22 +147,43 @@ describe("runSetupCommands", () => {
   });
 
   test("the token's value is not in a setup failure message", async () => {
-    const err = await runSetupCommands(['echo "t=$GITHUB_TOKEN"; false'], paths, { ...env, GITHUB_TOKEN: "ghp_ECHOED" })
+    const err = await runSetupCommands(['echo "t=$GITHUB_TOKEN"; false'], paths, { ...env, GITHUB_TOKEN: "ghp_ECHOED" }, ["GITHUB_TOKEN"])
       .then(() => null, (e: unknown) => e);
     expect((err as SetupFailure).step).toBe("setup");
     expect((err as SetupFailure).message).toContain("t=***");
     expect((err as SetupFailure).message).not.toContain("ghp_ECHOED");
   });
 
+  test("the value of every named secret of 6 characters or more is not in a setup failure message", async () => {
+    const secrets = { MY_SECRET: "worker-secret-value", OFS_MODEL_API_KEY: "sk-model-key", OFS_RUN_TOKEN: "run-token-value", SHORT: "abc12" };
+    const err = await runSetupCommands(
+      ['echo "$MY_SECRET|$OFS_MODEL_API_KEY|$OFS_RUN_TOKEN|$SHORT|$NOT_NAMED"; false'],
+      paths, { ...env, ...secrets, NOT_NAMED: "plain-value" }, ["MY_SECRET", "OFS_MODEL_API_KEY", "OFS_RUN_TOKEN", "SHORT", "UNSET"],
+    ).then(() => null, (e: unknown) => e);
+    const message = (err as SetupFailure).message;
+    expect(message).toContain("***|***|***|abc12|plain-value");
+    for (const v of ["worker-secret-value", "sk-model-key", "run-token-value"]) expect(message).not.toContain(v);
+  });
+
+  test("a clone failure message holds no value of a named secret", async () => {
+    const secret = "worker-secret-in-url";
+    const bad = () => `file://${path.join(tmp, "missing", secret)}`;
+    const err = await cloneRepositories([repo("o", "a")], paths, { ...env, MY_SECRET: secret }, ["MY_SECRET"], bad)
+      .then(() => null, (e: unknown) => e);
+    expect((err as SetupFailure).step).toBe("clone");
+    expect((err as SetupFailure).message).toContain("***");
+    expect((err as SetupFailure).message).not.toContain(secret);
+  });
+
   test("a command that exits the shell early is a SetupFailure with step setup", async () => {
-    const err = await runSetupCommands(["exit 0"], paths, env).then(() => null, (e: unknown) => e);
+    const err = await runSetupCommands(["exit 0"], paths, env, []).then(() => null, (e: unknown) => e);
     expect(err).toBeInstanceOf(SetupFailure);
     expect((err as SetupFailure).step).toBe("setup");
     expect((err as SetupFailure).message).toContain("ended the shell");
   });
 
   test("an exported value containing a newline survives", async () => {
-    const out = await runSetupCommands([`export MULTI=$'a\\nb'`], paths, env);
+    const out = await runSetupCommands([`export MULTI=$'a\\nb'`], paths, env, []);
     expect(out.MULTI).toBe("a\nb");
   });
 });
