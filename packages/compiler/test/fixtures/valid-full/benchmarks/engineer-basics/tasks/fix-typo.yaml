@@ -1,0 +1,3 @@
+title: Fix a typo
+prompt: Fix the typo in the README heading.
+successCriteria: Only the heading changes.

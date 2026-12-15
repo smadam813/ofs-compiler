@@ -1,0 +1,5 @@
+description: A macOS runner that no worker uses.
+platform:
+  os: macos
+  mac:
+    version: "15"

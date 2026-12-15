@@ -1,0 +1,35 @@
+name: ofs-acme-engineering
+services:
+  postgres:
+    image: postgres:17
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - ofs
+  control:
+    build:
+      context: ./runtime
+    ports:
+      - 127.0.0.1:7878:7878
+    env_file:
+      - .env
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./factory.resolved.json:/ofs/factory.resolved.json:ro
+      - ./workers:/ofs/workers:ro
+    depends_on:
+      - postgres
+    networks:
+      - ofs
+  runner-linux-standard:
+    build:
+      context: ./runners/linux-standard
+    image: ofs-acme-engineering-runner-linux-standard
+    profiles:
+      - runners
+    networks:
+      - ofs
+networks:
+  ofs: {}
+volumes:
+  pgdata: {}
