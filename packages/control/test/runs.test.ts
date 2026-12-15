@@ -245,6 +245,27 @@ describe("RunService", () => {
     expect(env.OTHER_SECRET).toBeUndefined();
   });
 
+  test("a worker secret named like a fixed key cannot overwrite it", async () => {
+    const names = ["OFS_CONTROL_URL", "OFS_RUN_TOKEN", "OFS_MODEL_BASE_URL", "OFS_MODEL_API_KEY"];
+    const { svc, store } = setup({
+      secretsOf: names,
+      env: { OFS_CONTROL_URL: "ws://evil", OFS_RUN_TOKEN: "stolen", OFS_MODEL_BASE_URL: "http://model", OFS_MODEL_API_KEY: "key-default" },
+    });
+    // The model settings come from the same provider, so only the URL and the token can differ here.
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    const env = svc.sandboxEnv(run);
+    expect(env.OFS_CONTROL_URL).toBe("ws://control:7879");
+    expect(env.OFS_RUN_TOKEN).toBe(run.token);
+  });
+
+  test("a worker secret named OFS_MODEL_API_KEY cannot overwrite the key chosen by the worker's auth", async () => {
+    const { svc, store } = setup({ auth: "secret", secretsOf: ["OFS_MODEL_API_KEY"], env: { MODEL_KEY: "special" } });
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    expect(svc.sandboxEnv(run).OFS_MODEL_API_KEY).toBe("special");
+  });
+
   test("a secret the provider has no value for is left out", async () => {
     const { svc, store } = setup({ secretsOf: ["MISSING"] });
     const t = await store.createTask("p");

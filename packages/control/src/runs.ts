@@ -151,16 +151,16 @@ export class RunService {
   sandboxEnv(run: Run): Record<string, string> {
     const { secrets, model, target } = this.deps;
     const worker = model.factory.workers[run.worker];
-    const env: Record<string, string> = {
-      OFS_CONTROL_URL: target.controlUrl,
-      OFS_RUN_TOKEN: run.token,
-    };
+    const env: Record<string, string> = {};
     const put = (name: string, value: string | undefined): void => { if (value !== undefined) env[name] = value; };
+    for (const name of worker?.secrets ?? []) put(name, secrets.get(name));
+    put("GITHUB_TOKEN", secrets.get("GITHUB_TOKEN"));
+    // The fixed keys come last, so a worker secret of the same name cannot overwrite them.
+    env.OFS_CONTROL_URL = target.controlUrl;
+    env.OFS_RUN_TOKEN = run.token;
     put("OFS_MODEL_BASE_URL", secrets.get("OFS_MODEL_BASE_URL"));
     const auth = worker?.harness.auth;
     put("OFS_MODEL_API_KEY", auth?.source === "secret" ? secrets.get(auth.secretName) : secrets.get("OFS_MODEL_API_KEY"));
-    put("GITHUB_TOKEN", secrets.get("GITHUB_TOKEN"));
-    for (const name of worker?.secrets ?? []) put(name, secrets.get(name));
     return env;
   }
 
