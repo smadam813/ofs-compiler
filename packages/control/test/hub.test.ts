@@ -241,19 +241,49 @@ describe("AgentHub", () => {
     expect(await p).toMatchObject({ ok: true, text: "t" });
   });
 
-  test("an init that throws rejects waiters, before and after the agent connects, with step skills and the message", async () => {
-    await hub.close();
-    hub = new AgentHub({ store, init: () => { throw new Error('Cannot read skill "x" of worker "dev"'); }, cancelGraceMs: 50 });
-    port = await hub.listen(0, "127.0.0.1");
-    const before = hub.waitReady(run, 5000).catch((e) => e);
-    const a = await connect();
-    a.send({ type: "hello", protocol: 1 });
-    const err = await before;
-    expect(err).toBeInstanceOf(SetupError);
-    expect(err).toMatchObject({ step: "skills", message: 'Cannot read skill "x" of worker "dev"' });
-    expect(await a.closed).toBe(1011);
-    await expect(hub.waitReady(run, 5000)).rejects.toMatchObject({ step: "skills", message: 'Cannot read skill "x" of worker "dev"' });
-    expect(hub.pendingWaiters).toBe(0);
+  describe("an init that throws", () => {
+    const message = 'Cannot read skill "x" of worker "dev"';
+    let broken = true;
+    beforeEach(async () => {
+      broken = true;
+      await hub.close();
+      hub = new AgentHub({ store, init: (r) => { if (broken) throw new Error(message); return fakeInit(r); }, cancelGraceMs: 50 });
+      port = await hub.listen(0, "127.0.0.1");
+    });
+    async function helloAndFail() {
+      const a = await connect();
+      a.send({ type: "hello", protocol: 1 });
+      expect(await a.closed).toBe(1011);
+    }
+
+    test("rejects a waiter registered before the agent connects, with step skills and the message", async () => {
+      const before = hub.waitReady(run, 5000).catch((e) => e);
+      await helloAndFail();
+      const err = await before;
+      expect(err).toBeInstanceOf(SetupError);
+      expect(err).toMatchObject({ step: "skills", message });
+      expect(hub.pendingWaiters).toBe(0);
+    });
+
+    test("a waiter registered after the failure waits, and rejects when the next init also throws", async () => {
+      await helloAndFail();
+      const after = hub.waitReady(run, 5000).catch((e) => e);
+      await tick();
+      expect(hub.pendingWaiters).toBe(1);
+      await helloAndFail();
+      expect(await after).toMatchObject({ step: "skills", message });
+    });
+
+    test("a waiter registered after the failure resolves once a new agent gets its init and reports ready", async () => {
+      await helloAndFail();
+      const after = hub.waitReady(run, 5000);
+      broken = false;
+      const a = await connect();
+      a.send({ type: "hello", protocol: 1 });
+      await a.next("init");
+      a.send({ type: "ready" });
+      await after;
+    });
   });
 
   test("close resolves pending turns as disconnected and rejects pending waiters", async () => {
