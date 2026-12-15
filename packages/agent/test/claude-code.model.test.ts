@@ -31,7 +31,7 @@ describe.skipIf(!MODEL_URL)("claude code harness against a real model", () => {
     return {
       config, cwd, configDir, pluginDir,
       baseEnv: { PATH: process.env.PATH ?? "", HOME: cwd },
-      modelBaseUrl: MODEL_URL!, modelApiKey: process.env.OFS_TEST_MODEL_API_KEY ?? "local",
+      modelBaseUrl: MODEL_URL!, modelApiKey: process.env.OFS_TEST_MODEL_API_KEY ?? "local", redact: (text) => text,
     };
   }
   const turn = (over: Partial<HarnessTurn>): HarnessTurn => ({

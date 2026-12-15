@@ -75,7 +75,8 @@ export type QueryFn = (params: { prompt: string; options?: Options }) => AsyncIt
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 
-function eventsOf(message: Obj): TurnEvent[] {
+/** Redacts before any cut, so a secret value that crosses the cut cannot leave its start behind. */
+function eventsOf(message: Obj, redact: (text: string) => string): TurnEvent[] {
   const inner = message.message;
   const content = isObj(inner) ? inner.content : undefined;
   if (!Array.isArray(content)) return [];
@@ -83,11 +84,11 @@ function eventsOf(message: Obj): TurnEvent[] {
   for (const block of content) {
     if (!isObj(block)) continue;
     if (block.type === "text" && typeof block.text === "string") {
-      events.push({ kind: "text", text: block.text });
+      events.push({ kind: "text", text: redact(block.text) });
     } else if (block.type === "tool_use" && typeof block.name === "string") {
       let input: string;
       try { input = JSON.stringify(block.input) ?? ""; } catch { input = ""; }
-      events.push({ kind: "tool", text: `${block.name} ${input}`.slice(0, TOOL_EVENT_LIMIT) });
+      events.push({ kind: "tool", text: redact(`${block.name} ${input}`).slice(0, TOOL_EVENT_LIMIT) });
     }
   }
   return events;
@@ -117,22 +118,19 @@ export function createClaudeCode(ctx: HarnessContext, queryFn: QueryFn = query):
             const meta = isObj(m.compact_metadata) ? m.compact_metadata : {};
             onEvent({ kind: "compaction", text: `${String(meta.trigger)}, ${String(meta.pre_tokens)} tokens before` });
           } else if (m.type === "assistant") {
-            for (const e of eventsOf(m)) onEvent(e);
+            for (const e of eventsOf(m, ctx.redact)) onEvent(e);
           } else if (m.type === "result") {
             if (m.subtype === "success") {
               // A turn that ended on an API error is reported as "success" with is_error set and the error text in result.
               if (m.is_error === true) {
                 return { ok: false, sessionId, kind: "error", message: String(m.result ?? "") || "the harness reported an error with no text" };
               }
-              if (turn.schema === null) {
-                if (sessionId === null) return noSessionId;
-              return { ok: true, sessionId, text: String(m.result ?? ""), structured: null };
-              }
-              if (m.structured_output === undefined || m.structured_output === null) {
+              const structured = turn.schema === null ? null : m.structured_output ?? null;
+              if (turn.schema !== null && structured === null) {
                 return { ok: false, sessionId, kind: "error", message: "no structured answer" };
               }
               if (sessionId === null) return noSessionId;
-              return { ok: true, sessionId, text: String(m.result ?? ""), structured: m.structured_output };
+              return { ok: true, sessionId, text: String(m.result ?? ""), structured };
             }
             if (m.subtype === "error_max_turns") {
               return { ok: false, sessionId, kind: "max_turns", message: failureMessage(m) };

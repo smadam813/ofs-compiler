@@ -5,7 +5,7 @@ import { createHarness, type HarnessContext, type HarnessTurn } from "../src/har
 import {
   DEFAULT_TOOLS, claudeCodeEnv, claudeCodeOptions, createClaudeCode, toolsFor, type QueryFn,
 } from "../src/harness/claude-code.js";
-import { SetupFailure } from "../src/setup.js";
+import { SetupFailure, redactor } from "../src/setup.js";
 
 const config: HarnessConfig = {
   type: "claude-code", model: "m-1", promptAppend: "Be the foreman.", tools: null,
@@ -14,7 +14,7 @@ const config: HarnessConfig = {
 function ctx(over: Partial<HarnessContext> = {}, cfg: Partial<HarnessConfig> = {}): HarnessContext {
   return {
     config: { ...config, ...cfg }, cwd: "/ws", configDir: "/cfg", pluginDir: null,
-    baseEnv: { FOO: "bar", PATH: "/bin" }, modelBaseUrl: "http://m:8000", modelApiKey: "k", ...over,
+    baseEnv: { FOO: "bar", PATH: "/bin" }, modelBaseUrl: "http://m:8000", modelApiKey: "k", redact: (text) => text, ...over,
   };
 }
 function turn(over: Partial<HarnessTurn> = {}): HarnessTurn {
@@ -142,6 +142,21 @@ describe("stream", () => {
     expect(events[1]!.text.startsWith("Bash ")).toBe(true);
     expect(events[1]!.text.length).toBeLessThanOrEqual(500);
     expect(events[2]!.text).toBe("auto, 123 tokens before");
+  });
+  test("event text is redacted before it is cut, so a secret crossing the cut leaves no part of itself", async () => {
+    const secret = "ghp_0123456789abcdefghij";
+    // "Bash " plus the JSON before the secret puts the secret across the 500-character cut.
+    const command = "y".repeat(500 - "Bash {\"command\":\"".length - 10) + secret;
+    const c = ctx({ redact: redactor({ GITHUB_TOKEN: secret }, ["GITHUB_TOKEN"]) });
+    const { events } = await run([
+      init(),
+      msg({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command } }, { type: "text", text: `see ${secret}` }] } }),
+      ok(),
+    ], turn(), c);
+    expect(`Bash ${JSON.stringify({ command })}`.slice(0, 500)).toContain(secret.slice(0, 10));
+    expect(events[0]!.text).not.toContain(secret.slice(0, 6));
+    expect(events[0]!.text.endsWith("***\"}")).toBe(true);
+    expect(events[1]!.text).toBe("see ***");
   });
   test("an assistant message with no content array is skipped", async () => {
     const { events, result } = await run([init(), msg({ type: "assistant", message: {} }), ok()]);

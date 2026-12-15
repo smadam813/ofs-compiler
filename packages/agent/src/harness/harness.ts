@@ -18,6 +18,8 @@ export interface Harness {
 export interface HarnessContext {
   config: HarnessConfig; cwd: string; configDir: string; pluginDir: string | null;
   baseEnv: Record<string, string>; modelBaseUrl: string; modelApiKey: string;
+  /** Replaces the run's secret values; the harness applies it to each event's text before cutting the text. */
+  redact: (text: string) => string;
 }
 
 export function createHarness(ctx: HarnessContext): Harness {
