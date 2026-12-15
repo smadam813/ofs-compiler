@@ -152,26 +152,20 @@ describe("RunService", () => {
     expect(channel.calls).toHaveLength(1);
   });
 
-  test("a setup failure is retried once, then throws TurnFailed carrying the step and message", async () => {
-    const { svc, store, channel } = setup();
-    const t = await store.createTask("p");
-    const run = await svc.runFor(t.id, [], "dev");
-    channel.failReady("dev", new SetupError("clone", "clone one broke")).failReady("dev", new SetupError("clone", "clone two broke"));
-    const err = await svc.ask(run, q(), live()).catch((e) => e);
-    expect(err).toBeInstanceOf(TurnFailed);
-    expect(err.message).toContain("clone");
-    expect(err.message).toContain("clone two broke");
-    expect(channel.calls).toHaveLength(0);
-  });
-
-  test("a setup failure on the first attempt only is recovered by the retry", async () => {
+  test("a setup failure is not retried: it throws TurnFailed at once, carrying the step and message", async () => {
     const { svc, store, channel, driver } = setup();
     const t = await store.createTask("p");
     const run = await svc.runFor(t.id, [], "dev");
-    channel.failReady("dev", new SetupError("setup", "once"));
-    await svc.ask(run, q(), live());
-    expect(driver.specs).toHaveLength(2);
-    expect(channel.calls).toHaveLength(1);
+    channel.failReady("dev", new SetupError("clone", "clone one broke"));
+    const err = await svc.ask(run, q(), live()).catch((e) => e);
+    expect(err).toBeInstanceOf(TurnFailed);
+    expect(err.message).toContain("clone");
+    expect(err.message).toContain("clone one broke");
+    expect(channel.calls).toHaveLength(0);
+    expect(driver.specs).toHaveLength(1);
+    const events = await store.listEvents(t.id, 0);
+    expect(events.filter((e) => e.type === "turn.started")).toHaveLength(1);
+    expect(events.filter((e) => e.type === "turn.finished").map((e) => e.data["kind"])).toEqual(["setup"]);
   });
 
   test("a schema question whose answer fails check is retried once, then throws TurnFailed", async () => {

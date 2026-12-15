@@ -38,6 +38,8 @@ interface Waiter {
 }
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest();
+/** Minutes, to three significant digits: 15 for the default, a fraction for a test's milliseconds. */
+const minutes = (ms: number): number => Number((ms / 60_000).toPrecision(3));
 const DISCONNECTED: TurnOutcome = { ok: false, sessionId: null, kind: "disconnected", message: "The agent connection closed." };
 
 function refuse(socket: Duplex): void {
@@ -100,7 +102,8 @@ export class AgentHub implements AgentChannel {
     if (signal?.aborted) return Promise.reject(new Error("Waiting for the agent was aborted."));
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
-        () => waiter.settle(new SetupError("connect", `No agent reported ready within ${timeoutMs} ms.`)), timeoutMs);
+        () => waiter.settle(new SetupError("connect",
+          `No agent reported ready within ${minutes(timeoutMs)} minutes (OFS_READY_TIMEOUT_MINUTES).`)), timeoutMs);
       const onAbort = () => waiter.settle(new Error("Waiting for the agent was aborted."));
       const waiter: Waiter = {
         runId: run.id,

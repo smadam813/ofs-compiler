@@ -81,10 +81,11 @@ export class RunService {
         await channel.waitReady(current, limits.readyTimeoutMs, signal);
       } catch (e) {
         if (signal.aborted) { await finish({ ok: false, kind: "cancelled", message: "cancelled" }); throw new TurnCancelled(); }
+        // Not retried: a connect timeout would only wait as long again, and a set-up failure would be reported again.
         if (e instanceof SetupError) {
-          last = { kind: "setup", message: `setup step ${e.step} failed: ${e.message}`, sessionId: null };
-          await finish({ ok: false, kind: "setup", message: last.message });
-          continue;
+          const message = `setup step ${e.step} failed: ${e.message}`;
+          await finish({ ok: false, kind: "setup", message });
+          throw new TurnFailed(`${run.worker} failed at stage ${q.stage}: ${message}`);
         }
         throw e;
       }

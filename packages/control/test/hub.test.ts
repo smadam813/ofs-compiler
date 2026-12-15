@@ -1,5 +1,5 @@
 import { createConnection } from "node:net";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import WebSocket from "ws";
 import { AGENT_PATH } from "@ofsc/shared";
 import type { InitMessage, TurnEvent } from "@ofsc/shared";
@@ -138,6 +138,20 @@ describe("AgentHub", () => {
     expect(err).toBeInstanceOf(SetupError);
     expect(err.step).toBe("connect");
     expect(err.message).not.toContain("secret-token-1");
+  });
+
+  test("the connect timeout's message states the limit in minutes and names OFS_READY_TIMEOUT_MINUTES", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const waiting = hub.waitReady(run, 15 * 60_000).catch((e) => e);
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      const err = await waiting;
+      expect(err).toMatchObject({ step: "connect" });
+      expect(err.message).toContain("15 minutes");
+      expect(err.message).toContain("OFS_READY_TIMEOUT_MINUTES");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("aborting waitReady rejects promptly and removes the waiter", async () => {
