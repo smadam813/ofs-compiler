@@ -266,6 +266,32 @@ describe("Engine", () => {
     h.release();
   });
 
+  test("cancel of a task whose walk reaches done while the cancel waits leaves it done and is refused as a conflict", async () => {
+    const e = env();
+    // Hold the walk just before it writes done: SIMPLE's only stage records its edge to end, then the task is done.
+    let reached!: () => void;
+    let release!: () => void;
+    const atEnd = new Promise<void>((r) => { reached = r; });
+    const released = new Promise<void>((r) => { release = r; });
+    const updateVisit = e.store.updateVisit.bind(e.store);
+    e.store.updateVisit = async (id, patch) => {
+      if (patch.edge === "end") { reached(); await released; }
+      return updateVisit(id, patch);
+    };
+    const t = await e.engine.submit("p");
+    await atEnd;
+    const cancelling = e.engine.cancel(t.id).catch((x: unknown) => x);
+    await new Promise((r) => setTimeout(r, 10));
+    release();
+    const err = await cancelling;
+    expect(err).toBeInstanceOf(EngineError);
+    expect(err).toMatchObject({ code: "conflict" });
+    expect((err as Error).message).toMatch(/done/);
+    await e.engine.idle();
+    expect((await e.store.getTask(t.id))!.status).toBe("done");
+    expect(await statuses(e, t.id)).toEqual(["running", "done"]);
+  });
+
   test("after cancel the next queued task starts", async () => {
     const e = env();
     const h = hold();

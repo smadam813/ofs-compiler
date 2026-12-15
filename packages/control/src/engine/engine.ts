@@ -150,6 +150,11 @@ export class Engine {
         w.abort.abort();
         await w.returned;
         this.walking = null;
+        // The walk may have finished the task while it was being stopped; a finished task stays finished.
+        const after = await this.find(id);
+        if (after.status === "done") {
+          throw new EngineError("conflict", `Task ${id} finished while it was being cancelled, so it stays done.`);
+        }
       }
       const cancelled = await this.setStatus(id, "cancelled", null);
       await this.deps.runs.destroyAll(id);
