@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import type { ComposeTarget, InitMessage, ResolvedFactory, TurnEvent } from "@ofsc/shared";
 import { AgentClient } from "../../agent/src/client.js";
 import type { Harness, HarnessResult, HarnessTurn } from "../../agent/src/harness/harness.js";
+import { SetupFailure } from "../../agent/src/setup.js";
 import { check } from "../../compiler/src/compile.js";
 import { ctl } from "../src/ctl.js";
 import { start } from "../src/main.js";
@@ -16,6 +17,7 @@ import type { Started } from "../src/main.js";
 import { GATE_ANSWER_SCHEMA, GATE_WHEN_SCHEMA } from "../src/prompts.js";
 import type { SandboxDriver, SandboxSpec } from "../src/sandbox/driver.js";
 import { MemoryStore } from "../src/store/memory.js";
+import type { Store } from "../src/store/store.js";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TIMEOUT = 20_000;
@@ -32,14 +34,43 @@ const gateAnswers = new Map<string, { satisfied: boolean; followUp: string }[]>(
 const turnsSeen: TurnSeen[] = [];
 /** Questions the script had no answer for. Each fails the test in afterEach, whatever the runtime made of it. */
 const unscripted: string[] = [];
+/** Per worker, how many of its next turns fail with kind "error". */
+const turnFailures = new Map<string, number>();
+/** Per worker, set-up failures its next prepares throw, in order. */
+const prepareFailures = new Map<string, SetupFailure[]>();
+/** Per worker, a hold on its next turn: the turn signals `reached` and waits for `release` or its own abort. */
+const turnHolds = new Map<string, { reached: () => void; released: Promise<void> }>();
+
+/** Holds the worker's next turn. The held turn is not counted among turnsSeen until it is released. */
+function holdTurn(worker: string): { reached: Promise<void>; release: () => void } {
+  let reached!: () => void;
+  let release!: () => void;
+  const atTurn = new Promise<void>((r) => { reached = r; });
+  turnHolds.set(worker, { reached, released: new Promise<void>((r) => { release = r; }) });
+  return { reached: atTurn, release };
+}
 
 const sameShape = (a: Record<string, unknown>, b: Record<string, unknown>): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 function scriptedHarness(worker: string): Harness {
   return {
     async runTurn(turn: HarnessTurn, onEvent: (e: TurnEvent) => void): Promise<HarnessResult> {
-      const n = turnsSeen.filter((t) => t.worker === worker).length + 1;
       const sessionId = `session-${worker}`;
+      const hold = turnHolds.get(worker);
+      if (hold) {
+        turnHolds.delete(worker);
+        hold.reached();
+        const aborted = new Promise<"aborted">((r) => turn.signal.addEventListener("abort", () => r("aborted"), { once: true }));
+        if ((await Promise.race([hold.released, aborted])) === "aborted") {
+          return { ok: false, sessionId, kind: "cancelled", message: "the scripted turn was cancelled" };
+        }
+      }
+      const failures = turnFailures.get(worker) ?? 0;
+      if (failures > 0) {
+        turnFailures.set(worker, failures - 1);
+        return { ok: false, sessionId, kind: "error", message: `scripted failure of ${worker}` };
+      }
+      const n = turnsSeen.filter((t) => t.worker === worker).length + 1;
       let text = `${worker} turn ${n}`;
       let structured: unknown = null;
       const schema = turn.schema;
@@ -97,6 +128,8 @@ class InProcessDriver implements SandboxDriver {
       retryMs: 20,
       prepare: async (init: InitMessage) => {
         this.prepares.push({ name: spec.name, worker: init.worker });
+        const failure = prepareFailures.get(init.worker)?.shift();
+        if (failure) throw failure;
         return scriptedHarness(init.worker);
       },
     });
@@ -162,7 +195,26 @@ function envFor(dir: string, resolved: ResolvedFactory): Record<string, string> 
   return env;
 }
 
+/**
+ * The store as one control-service process sees it. Once severed, every call but close stays pending for ever, as calls
+ * from a process that died would: the in-process engine of a "dead" service can then write nothing more.
+ */
+function severable(inner: Store): { store: Store; sever(): void } {
+  let severed = false;
+  const store = new Proxy(inner, {
+    get(target, prop, receiver) {
+      const value: unknown = Reflect.get(target, prop, receiver);
+      if (typeof value !== "function" || prop === "close") return typeof value === "function" ? value.bind(target) : value;
+      return (...args: unknown[]) => (severed ? new Promise(() => {}) : (value as (...a: unknown[]) => unknown).apply(target, args));
+    },
+  });
+  return { store, sever: () => { severed = true; } };
+}
+
 let dir = "";
+let env: Record<string, string> = {};
+let memory: MemoryStore;
+let process1: ReturnType<typeof severable>;
 let started: Started;
 let driver: InProcessDriver;
 
@@ -172,10 +224,16 @@ beforeEach(async () => {
   gateAnswers.clear();
   turnsSeen.length = 0;
   unscripted.length = 0;
+  turnFailures.clear();
+  prepareFailures.clear();
+  turnHolds.clear();
   const emitted = emitFactory();
   dir = emitted.dir;
+  env = envFor(dir, emitted.resolved);
   driver = new InProcessDriver(() => `ws://127.0.0.1:${started.agentPort}`);
-  started = await start(envFor(dir, emitted.resolved), { store: new MemoryStore(), driver });
+  memory = new MemoryStore();
+  process1 = severable(memory);
+  started = await start(env, { store: process1.store, driver });
 }, TIMEOUT);
 
 afterEach(async () => {
@@ -354,4 +412,84 @@ test("ctl logs prints the stage, gate and transition events in order", async () 
     "transition handoff -> end",
   ]);
   expect(out.trimEnd().split("\n").at(-1)).toMatch(/task\.status\s+done$/);
+}, TIMEOUT);
+
+// --- failure paths ---
+
+test("a prepare that fails fails the task naming the step, and retry once it is fixed finishes the task", async () => {
+  prepareFailures.set("foreman", [new SetupFailure("clone", "cloning smadam813/ofs-compiler failed: scripted")]);
+  await run("submit", "Improve one thing.");
+  await settled(1, "failed (foreman failed at stage pick: setup step clone failed: cloning smadam813/ofs-compiler failed: scripted)");
+  expect(driver.running).toEqual([]);
+  expect(turnsSeen).toEqual([]);
+
+  expect(await run("retry", "1")).toBe("Task 1 is queued.\n");
+  await settled(1, "waiting");
+  script("foreman", "implement", "handoff");
+  await run("answer", "1", "approved");
+  await settled(1, "done");
+  expect(await visitCounts(1)).toEqual({ pick: 1, implement: 1, review: 1, handoff: 1 });
+  await expectOnePreparePerStart(1);
+}, TIMEOUT);
+
+test("a control service that stops mid-turn and starts again on the same store leaves the task interrupted, and retry continues the same visit", async () => {
+  const held = holdTurn("foreman");
+  await run("submit", "Improve one thing.");
+  await held.reached;
+  // The first service dies: it writes nothing more, and its ports close.
+  process1.sever();
+  await started.stop();
+  started = await start(env, { store: memory, driver });
+  await settled(1, "interrupted (the control service restarted)");
+  expect(driver.running).toEqual([]);
+
+  await run("retry", "1");
+  await settled(1, "waiting");
+  expect(await visitCounts(1)).toEqual({ pick: 1 });
+  const events = (await memory.listEvents(1, 0)).filter((e) => e.type === "stage.entered");
+  expect(events).toHaveLength(1);
+  expect(turnsSeen.map((t) => t.worker)).toEqual(["foreman"]);
+  held.release();
+}, TIMEOUT);
+
+test("cancel during a turn leaves the task cancelled and no sandbox running", async () => {
+  await run("submit", "Improve one thing.");
+  await settled(1, "waiting");
+  const held = holdTurn("engineer");
+  script("foreman", "implement");
+  await run("answer", "1", "approved");
+  await held.reached;
+  expect(driver.running.length).toBeGreaterThan(0);
+
+  expect(await run("cancel", "1")).toBe("Task 1 is cancelled.\n");
+  await settled(1, "cancelled");
+  expect(driver.running).toEqual([]);
+  expect(turnsSeen.filter((t) => t.worker === "engineer")).toEqual([]);
+  held.release();
+}, TIMEOUT);
+
+test("routing back to pick after implement failed briefs the engineer afresh on the next entry to implement", async () => {
+  await run("submit", "Improve one thing.");
+  await settled(1, "waiting");
+  turnFailures.set("engineer", 2);
+  script("foreman", "implement");
+  await run("answer", "1", "approved");
+  await settled(1, "failed (engineer failed at stage implement: scripted failure of engineer)");
+
+  expect(await run("route", "1", "pick")).toBe("Task 1 is queued.\n");
+  await settled(1, "waiting");
+  script("foreman", "implement", "handoff");
+  await run("answer", "1", "approved");
+  await settled(1, "done");
+
+  const implement = (await started.engine.detail(1)).visits.filter((v) => v.stage === "implement");
+  expect(implement.map((v) => v.n)).toEqual([1, 2]);
+  expect(implement[0]).toMatchObject({ output: null, edge: "routed" });
+  expect(implement[1]!.brief).not.toBeNull();
+  expect(implement[1]!.brief).not.toBe(implement[0]!.brief);
+  const engineer = turnsSeen.filter((t) => t.worker === "engineer");
+  expect(engineer).toHaveLength(1);
+  expect(engineer[0]!.prompt).toContain(`Your brief:\n\n${implement[1]!.brief!}\n`);
+  expect(engineer[0]!.prompt).not.toContain(`Your brief:\n\n${implement[0]!.brief!}\n`);
+  expect(await visitCounts(1)).toEqual({ pick: 2, implement: 2, review: 1, handoff: 1 });
 }, TIMEOUT);
