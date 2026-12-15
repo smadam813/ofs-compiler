@@ -4,7 +4,7 @@ import {
 } from "@ofsc/shared";
 import type { RawTree } from "../load/tree.js";
 import { declaredRepos, matchRepo } from "../validate/crossfile.js";
-import { isRecord, str } from "../validate/util.js";
+import { isRecord, setOwn, str } from "../validate/util.js";
 import { resolveHarness } from "./harness.js";
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter(str) : []);
@@ -49,7 +49,7 @@ export function resolveWorkers(tree: RawTree): Record<string, ResolvedWorker> {
     const skills = new Map<string, ResolvedSkill>();
     for (const s of [...tree.skills, ...raw.skills]) skills.set(s.name, { name: s.name, path: `workers/${name}/skills/${s.name}` });
 
-    out[name] = {
+    setOwn(out, name, {
       name, role,
       ...(str(d.description) ? { description: d.description } : {}),
       prompt: raw.body ?? "",
@@ -61,7 +61,7 @@ export function resolveWorkers(tree: RawTree): Record<string, ResolvedWorker> {
       hooks: [...hookList(ownHooks, repos), ...hookList(factory.hooks, repos)],
       requiredRepos: Array.isArray(d.requiredRepos) ? d.requiredRepos.flatMap((r) => repoRef(r, repos) ?? []) : [],
       skills: [...skills.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
-    };
+    });
   }
   return out;
 }
@@ -76,7 +76,7 @@ export function resolveRunners(tree: RawTree, workers: Record<string, ResolvedWo
     const shape = isRecord(d.instanceShape) ? d.instanceShape : {};
     const caps = isRecord(d.capabilities) ? d.capabilities : {};
     const os = platform.os === "macos" || platform.os === "windows" ? platform.os : "linux";
-    out[name] = {
+    setOwn(out, name, {
       name, os,
       ...(platform.arch === "x86_64" || platform.arch === "aarch64" ? { arch: platform.arch } : {}),
       ...(str(linux.dockerImage) ? { image: linux.dockerImage } : {}),
@@ -86,9 +86,9 @@ export function resolveRunners(tree: RawTree, workers: Record<string, ResolvedWo
       setupCommands: strings(d.setupCommands),
       computerUse: caps.computerUse === true,
       ...(str(linux.registryCredentialSecretName) ? { registryCredentialSecretName: linux.registryCredentialSecretName } : {}),
-    };
+    });
   }
-  if (!(DEFAULT_RUNNER_NAME in out) && Object.values(workers).some((w) => w.runner === DEFAULT_RUNNER_NAME)) {
+  if (!Object.prototype.hasOwnProperty.call(out, DEFAULT_RUNNER_NAME) && Object.values(workers).some((w) => w.runner === DEFAULT_RUNNER_NAME)) {
     out[DEFAULT_RUNNER_NAME] = { ...DEFAULT_RUNNER, setupCommands: [] };
   }
   return out;

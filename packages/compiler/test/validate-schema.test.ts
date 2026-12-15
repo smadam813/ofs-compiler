@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { Diagnostics } from "../src/diagnostics.js";
 import { loadFactoryTree } from "../src/load/tree.js";
 import { findExtends } from "../src/validate/extends.js";
@@ -60,4 +60,29 @@ test("extends is found on a worker, the blueprint root, and a stage", () => {
 test("no extends returns false", () => {
   const d = new Diagnostics();
   expect(findExtends(loadFactoryTree(writeTree({}), d), d)).toBe(false);
+});
+
+test("a schema missing from the package throws, naming it, and the CLI exits 3", async () => {
+  vi.resetModules();
+  vi.doMock("node:fs", async (orig) => {
+    const fs = await orig<typeof import("node:fs")>();
+    const readdirSync = ((p: Parameters<typeof fs.readdirSync>[0], o?: unknown) => {
+      const names = (fs.readdirSync as (p: unknown, o?: unknown) => unknown[])(p, o);
+      return names.filter((n) => n !== "runner.schema.json");
+    }) as typeof fs.readdirSync;
+    return { ...fs, readdirSync, default: { ...fs, readdirSync } };
+  });
+  try {
+    const schema = await import("../src/validate/schema.js");
+    const d = new Diagnostics();
+    const t = loadFactoryTree(writeTree({}), d);
+    expect(() => schema.validateSchemas(t, d)).toThrow(/runner\.schema\.json/);
+    const { main } = await import("../src/cli.js");
+    let err = "";
+    expect(main(["check", writeTree({})], { out: () => {}, err: (s) => (err += s) })).toBe(3);
+    expect(err).toContain("runner.schema.json");
+  } finally {
+    vi.doUnmock("node:fs");
+    vi.resetModules();
+  }
 });

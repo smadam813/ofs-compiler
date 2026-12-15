@@ -21,7 +21,12 @@ type Kind = "factory" | "worker" | "automation" | "scorer" | "runner" | "webhook
 
 let validators: Map<Kind, ValidateFunction> | undefined;
 
-/** Loads and compiles the vendored schemas once per process. */
+const KINDS = ["factory", "worker", "automation", "scorer", "runner", "webhook", "benchmark-suite", "benchmark-task"] as const;
+
+/** A schema that is not registered is a packaging bug, not bad input, so it throws. */
+const missing = (kind: Kind): Error => new Error(`Schema ${kind}.schema.json is not registered; the compiler package is incomplete`);
+
+/** Loads and compiles the vendored schemas once per process. Throws when one of them is missing. */
 function getValidators(): Map<Kind, ValidateFunction> {
   if (validators) return validators;
   const ajv = new Ajv2020({ allErrors: true, strict: false });
@@ -29,11 +34,13 @@ function getValidators(): Map<Kind, ValidateFunction> {
   for (const name of names) {
     ajv.addSchema(JSON.parse(readFileSync(new URL(name, SCHEMA_DIR), "utf8")) as object, name);
   }
-  validators = new Map();
-  for (const kind of ["factory", "worker", "automation", "scorer", "runner", "webhook", "benchmark-suite", "benchmark-task"] as const) {
+  const loaded = new Map<Kind, ValidateFunction>();
+  for (const kind of KINDS) {
     const v = ajv.getSchema(`${kind}.schema.json`);
-    if (v) validators.set(kind, v);
+    if (!v) throw missing(kind);
+    loaded.set(kind, v);
   }
+  validators = loaded;
   return validators;
 }
 
@@ -53,7 +60,7 @@ function describe(e: ErrorObject): string {
 
 function validateDoc(kind: Kind, doc: RawDoc, diags: Diagnostics): void {
   const validate = getValidators().get(kind);
-  if (!validate) return;
+  if (!validate) throw missing(kind);
   if (validate(doc.data)) return;
   for (const e of validate.errors ?? []) {
     diags.error("OFS010", doc.file, describe(e), { path: e.instancePath });

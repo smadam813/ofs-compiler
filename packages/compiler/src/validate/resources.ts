@@ -26,7 +26,7 @@ export function checkResources(tree: RawTree, diags: Diagnostics): void {
       diags.error("OFS131", doc.file, blueprint ? `Automation stage "${d.stage}" is not in the blueprint` : `Automation stage "${d.stage}" needs a blueprint, and there is none`, { path: "/stage" });
     }
     if (Array.isArray(d.triggers)) {
-      const unnamed = d.triggers.filter((t) => isRecord(t) && isRecord(t.schedule) && (t.schedule.name === undefined || t.schedule.name === "")).length;
+      const unnamed = d.triggers.filter((t) => isRecord(t) && isRecord(t.schedule) && (t.schedule.name === undefined || t.schedule.name === null || t.schedule.name === "")).length;
       if (unnamed > 1) diags.error("OFS132", doc.file, "At most one inline schedule may omit name", { path: "/triggers" });
     }
   }

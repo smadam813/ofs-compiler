@@ -72,3 +72,11 @@ test("a blueprint of wrong-typed values does not throw", () => {
   for (const y of bad) expect(() => run(bp(y))).not.toThrow();
   expect(() => run({ "factory.yaml": `${F}blueprint: 5\n` })).not.toThrow();
 });
+test("OFS127: a gate named with a whole number, once per gate, with its path", () => {
+  const d = new Diagnostics();
+  const gate = "{ prompt: p, outputs: o }";
+  checkBlueprint(loadFactoryTree(writeTree(bp(`worker: foreman\nstart: { to: a }\nstages:\n  a:\n    worker: dev\n    prompt: p\n    gates:\n      check: ${gate}\n      "10": ${gate}\n      "0": ${gate}\n      "01": ${gate}\n      "2b": ${gate}\n    to: end`)), d), d);
+  expect(d.items.map((i) => [i.code, i.severity, i.path]).sort()).toEqual([
+    ["OFS127", "error", "/blueprint/stages/a/gates/0"], ["OFS127", "error", "/blueprint/stages/a/gates/10"]]);
+  expect(d.items[0]!.specRef).toBe("§5.3");
+});

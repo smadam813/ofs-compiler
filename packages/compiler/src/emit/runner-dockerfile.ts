@@ -13,6 +13,7 @@ export function renderRunnerDockerfile(r: ResolvedRunner): string {
     "",
     "ARG GH_VERSION=" + GITHUB_CLI_VERSION,
     "",
+    "USER root",
     "RUN apt-get update \\",
     " && apt-get install -y --no-install-recommends git ca-certificates curl \\",
     " && rm -rf /var/lib/apt/lists/*",

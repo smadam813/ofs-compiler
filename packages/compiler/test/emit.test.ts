@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import YAML from "yaml";
 import { expect, test } from "vitest";
 import { Diagnostics } from "../src/diagnostics.js";
@@ -121,4 +121,31 @@ test("a rebuild deletes subdirectories and leaves siblings alone", () => {
   rebuildInto(out, {});
   expect(existsSync(join(out, "olddir"))).toBe(false);
   expect(readFileSync(join(sibling, "keep.txt"), "utf8")).toBe("k");
+});
+test("a rebuild keeps the operator's top-level .env and removes stale files", () => {
+  const out = build({}); writeFileSync(join(out, ".env"), "GITHUB_TOKEN=abc\n"); writeFileSync(join(out, "stale.txt"), "old");
+  mkdirSync(join(out, "runners/x"), { recursive: true }); writeFileSync(join(out, "runners/x/.env"), "nested");
+  rebuildInto(out, {});
+  expect(readFileSync(join(out, ".env"), "utf8")).toBe("GITHUB_TOKEN=abc\n");
+  expect(existsSync(join(out, "stale.txt"))).toBe(false);
+  expect(existsSync(join(out, "runners/x"))).toBe(false);
+});
+test("the README says a rebuild keeps .env", () => expect(readFileSync(join(build({}), "README.md"), "utf8")).toMatch(/rebuild keeps `\.env`/));
+test("workers/ exists even when no worker has skills", () => {
+  const out = build({}); expect(statSync(join(out, "workers")).isDirectory()).toBe(true);
+});
+test("the runner Dockerfile switches to root before apt-get", () => {
+  const lines = renderRunnerDockerfile({ name: "lx", os: "linux", image: "node:22", setupCommands: [], computerUse: false }).split("\n");
+  const root = lines.indexOf("USER root"); expect(root).toBeGreaterThan(0);
+  expect(root).toBeLessThan(lines.findIndex((l) => l.includes("apt-get")));
+});
+const caseInsensitiveTmp = (() => {
+  const probe = mkdtempSync(join(tmpdir(), "case-probe-")); return existsSync(probe.replace(/case-probe-/, "CASE-PROBE-"));
+})();
+test.skipIf(!caseInsensitiveTmp)("checkOutDir: a path that differs only in case is the same directory", () => {
+  const root = writeTree({}); const upper = join(dirname(root), basename(root).toUpperCase());
+  const d = new Diagnostics();
+  expect(checkOutDir(root, join(upper, "build"), d)).toBe(false); expect(d.items.map((i) => i.code)).toEqual(["OFS300"]);
+  const d2 = new Diagnostics();
+  expect(checkOutDir(root, upper, d2)).toBe(false); expect(d2.items.map((i) => i.code)).toEqual(["OFS300"]);
 });

@@ -7,6 +7,8 @@ import { isRecord, str } from "./util.js";
 
 export interface ScopeVisit { path: string[]; scope: Record<string, unknown>; depth: number }
 
+const WHOLE_NUMBER = /^(0|[1-9][0-9]*)$/;
+
 const has = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 
 /** Stages of a scope when `stages` is a mapping, else an empty list. Entries that are not mappings are kept; callers skip them. */
@@ -58,7 +60,7 @@ function promptProblem(root: string, file: string): string | null {
   return null;
 }
 
-/** OFS120 to OFS126. Skips every value of the wrong type, because schema validation may already have failed. */
+/** OFS120 to OFS127. Skips every value of the wrong type, because schema validation may already have failed. */
 export function checkBlueprint(tree: RawTree, diags: Diagnostics): void {
   const factory = tree.factory;
   if (!factory || !isRecord(factory.data.blueprint)) return;
@@ -120,6 +122,13 @@ export function checkBlueprint(tree: RawTree, diags: Diagnostics): void {
       // OFS122
       if (seen.has(name)) diags.error("OFS122", file, `Stage name "${name}" is used more than once in the blueprint`, { path: sptr });
       seen.add(name);
+
+      // OFS127: a gate named with a whole number loses its declared order (integer-like keys sort first).
+      if (isRecord(stage.gates)) {
+        for (const gate of Object.keys(stage.gates)) {
+          if (WHOLE_NUMBER.test(gate)) diags.error("OFS127", file, `Gate name "${gate}" is a whole number, so its declared order cannot be preserved`, { path: `${sptr}/gates/${gate}` });
+        }
+      }
 
       // OFS121 for leaves (nested scopes were checked as scopes above).
       if (!isRecord(stage.stages)) checkWorker(stage, sptr);

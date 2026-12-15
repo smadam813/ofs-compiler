@@ -10,6 +10,7 @@ export interface IO { out(s: string): void; err(s: string): void }
 const USAGE = `Usage:
   ofsc check <dir> [--format text|json]
   ofsc build <dir> -o <out> [--format text|json]
+  ofsc help | --help | -h
 `;
 
 const byFileThenCode = (a: Diagnostic, b: Diagnostic): number =>
@@ -39,13 +40,17 @@ export function main(argv: string[], io: IO): number {
       parsed = parseArgs({
         args: argv,
         allowPositionals: true,
-        options: { format: { type: "string" }, o: { type: "string", short: "o" } },
+        options: { format: { type: "string" }, o: { type: "string", short: "o" }, help: { type: "boolean", short: "h" } },
       });
     } catch {
       io.err(USAGE);
       return 2;
     }
     const [command, dir, ...extra] = parsed.positionals;
+    if (parsed.values.help === true || (command === "help" && dir === undefined)) {
+      io.out(USAGE);
+      return 0;
+    }
     const format = parsed.values.format ?? "text";
     const outDir = parsed.values.o;
     const usable =
@@ -56,7 +61,9 @@ export function main(argv: string[], io: IO): number {
       return 2;
     }
     const result = command === "check" ? check(dir) : build(dir, outDir!);
-    return report(result.diagnostics, format, io);
+    const code = report(result.diagnostics, format, io);
+    if (command === "build" && code === 0 && format === "text") io.err(`wrote ${outDir!}\n`);
+    return code;
   } catch (err) {
     io.err(`ofsc: internal error: ${err instanceof Error ? err.message : String(err)}\n`);
     return 3;

@@ -36,6 +36,7 @@ export const SPEC_REFS: Record<string, string> = {
   OFS124: "§5.3",
   OFS125: "§5.3",
   OFS126: "§5.3",
+  OFS127: "§5.3",
   OFS130: "§5.4",
   OFS131: "§5.4",
   OFS132: "§5.4",

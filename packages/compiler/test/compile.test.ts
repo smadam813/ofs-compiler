@@ -45,3 +45,21 @@ test("build of the full fixture matches the snapshot", async () => {
   for (const f of ["compose.yaml", "factory.resolved.json", ".env.example", "runners/linux-standard/Dockerfile", "factory"])
     await expect(readFileSync(join(out, f), "utf8")).toMatchFileSnapshot(`__snapshots__/valid-full/${f}`);
 });
+
+test("check reports OFS030 for a bad x-ofsc and resolves nothing", () => {
+  const r = check(writeTree({ "workers/dev/worker.md": "---\nharness:\n  type: claude-code\n  x-ofsc: { contextTokns: 5 }\n---\nDev\n" }));
+  expect(errorCodes(r.diagnostics)).toEqual(["OFS030"]);
+  expect(r.resolved).toBeNull();
+});
+
+test("build writes nothing when the only errors are target errors", () => {
+  const out = join(mkdtempSync(join(tmpdir(), "o-")), "b");
+  const r = build(writeTree({ "workers/dev/worker.md": "---\nharness: { type: pi, model: q }\n---\nD\n" }), out);
+  expect(errorCodes(r.diagnostics)).toEqual(["OFS207"]);
+  expect(existsSync(out)).toBe(false);
+});
+test("build writes nothing and reports OFS300 when the output directory is inside the tree", () => {
+  const root = writeTree({}); const out = join(root, "build");
+  expect(errorCodes(build(root, out).diagnostics)).toEqual(["OFS300"]);
+  expect(existsSync(out)).toBe(false);
+});

@@ -25,3 +25,16 @@ test("frontmatter: body is not parsed, later --- lines stay", () => { const x = 
 test("frontmatter: bad YAML inside is OFS002, duplicate key OFS003", () => {
   const x = d(); splitFrontmatter("---\na: [1\n---\n", "w.md", x); splitFrontmatter("---\na: 1\na: 2\n---\n", "w.md", x); expect(codes(x)).toEqual(["OFS002", "OFS003"]);
 });
+test("yaml: a self-referencing alias is OFS002, not a cyclic object", () => {
+  const x = d(); expect(parseYamlMapping("a: &x\n  b: *x\n", "f.yaml", x)).toBeNull(); expect(codes(x)).toEqual(["OFS002"]);
+});
+test("yaml: a cycle through a list is OFS002", () => { const x = d(); expect(parseYamlMapping("a: &x\n  - *x\n", "f.yaml", x)).toBeNull(); expect(codes(x)).toEqual(["OFS002"]); });
+test("yaml: a shared (non-cyclic) alias is fine", () => {
+  const x = d(); expect(parseYamlMapping("a: &x { k: 1 }\nb: *x\nc: [*x, *x]\n", "f.yaml", x)).toEqual({ a: { k: 1 }, b: { k: 1 }, c: [{ k: 1 }, { k: 1 }] }); expect(x.items).toEqual([]);
+});
+test("frontmatter: a block holding only a comment is {}", () => {
+  const x = d(); expect(splitFrontmatter("---\n# just a note\n---\nBody\n", "w.md", x)).toEqual({ data: {}, body: "Body\n" }); expect(x.items).toEqual([]);
+});
+test.each(["- a\n", "text\n", "~\n"])("frontmatter: a block holding %j is still OFS002", (block) => {
+  const x = d(); expect(splitFrontmatter(`---\n${block}---\nB\n`, "w.md", x)).toBeNull(); expect(codes(x)).toEqual(["OFS002"]);
+});

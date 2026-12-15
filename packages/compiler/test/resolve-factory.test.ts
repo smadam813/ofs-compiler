@@ -66,3 +66,18 @@ test("a prompt file with a BOM and CRLF resolves like the clean file", () => {
   });
   expect(resolveBlueprint(t)!.stages.b).toMatchObject({ prompt: "Build it.\n" });
 });
+test("names like __proto__ are kept as own keys", () => {
+  const t = tree({
+    "workers/__proto__/worker.md": "---\n---\nP\n", "runners/__proto__.yaml": "platform:\n  linux:\n    dockerImage: node:22\n",
+    "factory.yaml": MINIMAL["factory.yaml"] + "blueprint:\n  worker: foreman\n  start: { to: __proto__ }\n  stages:\n    __proto__: { worker: foreman, prompt: p, to: end }\n",
+  });
+  expect(Object.keys(t.workers).sort()).toEqual(["__proto__", "foreman"]);
+  expect(Object.keys(t.runners)).toEqual(["__proto__"]);
+  const bp = resolveBlueprint(t)!;
+  expect(Object.keys(bp.stages)).toEqual(["__proto__"]);
+  expect(bp.stages["__proto__"]!.kind).toBe("leaf");
+  const f = resolveFactory(t);
+  expect(Object.keys(f.workers).sort()).toEqual(["__proto__", "foreman"]);
+  expect(Object.keys(f.runners).sort()).toEqual(["__proto__", "ofsc-default"]);
+  expect(Object.getPrototypeOf(f.workers)).toBe(Object.prototype);
+});

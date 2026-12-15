@@ -10,6 +10,10 @@ export function runnersInUse(f: ResolvedFactory): string[] {
 const workerFile = (name: string): string => `workers/${name}/worker.md`;
 const runnerFile = (name: string): string => `runners/${name}.yaml`;
 const list = (names: string[]): string => names.join(", ");
+/** An emitted identifier (image name component, service and directory name). */
+const IDENTIFIER = /^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$/;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const UNSAFE_IMAGE = /[\s\x00-\x1f\x7f]/;
 const fileFor = (names: string[], of: (n: string) => string): string => (names.length === 1 ? of(names[0]!) : "factory.yaml");
 
 /** Decides, for the Docker Compose target, which declared features are errors, warnings, or run. */
@@ -50,6 +54,27 @@ export function checkComposeTarget(f: ResolvedFactory, diags: Diagnostics): void
 
   checkCollisions(Object.keys(f.workers), "worker", workerFile, diags);
   checkCollisions(Object.keys(f.runners), "runner", runnerFile, diags);
+
+  const noModel = workers.filter((w) => w.harness.model === "").map((w) => w.name).sort();
+  if (noModel.length > 0) {
+    diags.error("OFS209", fileFor(noModel, workerFile), `Every worker needs a harness model; worker(s) whose effective model is empty: ${list(noModel)}.`);
+  }
+  const badIdentifier = (kind: string, name: string, file: string, path?: string): void => {
+    if (IDENTIFIER.test(slug(name))) return;
+    diags.error("OFS210", file, `The ${kind} name ${JSON.stringify(name)} produces the identifier ${JSON.stringify(slug(name))}, which is not a valid image or service name.`, path === undefined ? undefined : { path });
+  };
+  badIdentifier("factory", f.name, "factory.yaml", "/name");
+  for (const w of workers.map((x) => x.name).sort()) badIdentifier("worker", w, workerFile(w));
+  for (const r of inUse) badIdentifier("runner", r, f.runners[r] === undefined ? "factory.yaml" : runnerFile(r));
+  const badSecrets = f.secretNames.filter((s) => !ENV_NAME.test(s));
+  if (badSecrets.length > 0) {
+    diags.error("OFS211", "factory.yaml", `Secret names must be valid environment variable names ([A-Za-z_][A-Za-z0-9_]*); found: ${badSecrets.map((s) => JSON.stringify(s)).join(", ")}.`);
+  }
+  for (const r of usedRunners) {
+    if (r.image !== undefined && UNSAFE_IMAGE.test(r.image)) {
+      diags.error("OFS212", runnerFile(r.name), `Runner "${r.name}" has a dockerImage ${JSON.stringify(r.image)} that contains whitespace or control characters.`, { path: "/platform/linux/dockerImage" });
+    }
+  }
 
   const d = f.declared;
   const notRun: [string, string[], string, string][] = [

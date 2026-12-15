@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Diagnostics } from "../diagnostics.js";
+import { setOwn } from "../validate/util.js";
 import { splitFrontmatter } from "./frontmatter.js";
 import { parseYamlMapping } from "./yaml.js";
 
@@ -102,7 +103,7 @@ export function loadFactoryTree(rootPath: string, diags: Diagnostics): RawTree {
     for (const c of children(rel)) {
       if (c.kind !== "dir" || kind(`${c.rel}/${file}`) !== "file") continue;
       const doc = load(`${c.rel}/${file}`);
-      if (doc) out[c.name] = doc;
+      if (doc) setOwn(out, c.name, doc);
     }
     return out;
   };
@@ -114,7 +115,7 @@ export function loadFactoryTree(rootPath: string, diags: Diagnostics): RawTree {
     for (const c of children(rel)) {
       if (c.kind !== "file" || !c.name.endsWith(".yaml")) continue;
       const doc = yamlDoc(c.rel);
-      if (doc) out[c.name.slice(0, -".yaml".length)] = doc;
+      if (doc) setOwn(out, c.name.slice(0, -".yaml".length), doc);
     }
     return out;
   };
@@ -123,7 +124,7 @@ export function loadFactoryTree(rootPath: string, diags: Diagnostics): RawTree {
   else diags.error("OFS001", "factory.yaml", "Factory root has no factory.yaml");
 
   for (const [name, doc] of Object.entries(perDir("workers", "worker.md", mdDoc))) {
-    tree.workers[name] = { ...doc, skills: skillsIn(`workers/${name}/skills`) };
+    setOwn(tree.workers, name, { ...doc, skills: skillsIn(`workers/${name}/skills`) });
   }
   tree.skills = skillsIn("skills");
   tree.automations = perDir("automations", "automation.md", mdDoc);
@@ -136,11 +137,11 @@ export function loadFactoryTree(rootPath: string, diags: Diagnostics): RawTree {
       if (c.kind !== "dir") continue;
       const hasSuite = kind(`${c.rel}/suite.yaml`) === "file";
       if (!hasSuite) diags.error("OFS160", c.rel, "Benchmark directory has no suite.yaml");
-      tree.benchmarks[c.name] = {
+      setOwn(tree.benchmarks, c.name, {
         suite: hasSuite ? yamlDoc(`${c.rel}/suite.yaml`) : null,
         tasks: perYaml(`${c.rel}/tasks`),
         dir: c.rel,
-      };
+      });
     }
   }
   return tree;

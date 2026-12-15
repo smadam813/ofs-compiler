@@ -2,6 +2,7 @@ FROM node:22-bookworm
 
 ARG GH_VERSION=2.62.0
 
+USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*

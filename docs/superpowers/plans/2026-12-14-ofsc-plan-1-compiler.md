@@ -45,6 +45,7 @@ After this plan the emitted folder is complete except for `runtime/`, so `docker
 | OFS006 | W | Symbolic link not followed (§2) |
 | OFS010 | E | JSON Schema violation |
 | OFS020 | E | `extends` cannot be resolved by this compiler (§4.1) |
+| OFS030 | E | `x-ofsc` harness extension has an unknown key or a value of the wrong type or range |
 | OFS100 | E | More than one `codeForges` entry and a repository without `codeForge` (§5.1) |
 | OFS101 | E | `requiredRepos` entry matches no declared repository, or matches several and has no `codeForge` (§5.1) |
 | OFS102 | E | A `runner` reference has no `runners/<name>.yaml` (§5.2) |
@@ -58,6 +59,7 @@ After this plan the emitted folder is complete except for `runtime/`, so `docker
 | OFS124 | E | `end` is not reachable from `start` in a scope (§5.3) |
 | OFS125 | E | Worker containment across nested scopes is cyclic, or the foreman is staffed inside a nested scope (§5.3) |
 | OFS126 | E | Stage prompt file is missing, not a regular file, or outside the Factory root (§5.3) |
+| OFS127 | E | Gate name is a whole number, so its declared order cannot be preserved (§5.3) |
 | OFS130 | E | Automation `worker` does not exist (§5.4) |
 | OFS131 | E | Automation `stage` does not exist, or there is no blueprint (§5.4) |
 | OFS132 | E | More than one inline schedule without a `name` in one automation (§5.4) |
@@ -81,6 +83,10 @@ After this plan the emitted folder is complete except for `runtime/`, so `docker
 | OFS206 | E | Target: a repository is on a code forge other than `github` |
 | OFS207 | E | Target: a worker's harness type is not `claude-code` |
 | OFS208 | E | Target: two names produce the same emitted identifier |
+| OFS209 | E | Target: a worker's effective harness model is empty |
+| OFS210 | E | Target: a factory, worker or in-use runner name does not produce a valid emitted identifier |
+| OFS211 | E | Target: a secret name is not a valid environment variable name |
+| OFS212 | E | Target: an in-use runner's `dockerImage` contains whitespace or control characters |
 | OFS250 | W | Target: automations are not executed |
 | OFS251 | W | Target: webhooks are not executed |
 | OFS252 | W | Target: scorers are not executed |

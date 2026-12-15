@@ -6,6 +6,7 @@ import { resolveFactory } from "./resolve/index.js";
 import { checkComposeTarget } from "./target/compose-check.js";
 import { checkBlueprint } from "./validate/blueprint.js";
 import { checkCrossFile } from "./validate/crossfile.js";
+import { checkExtensions } from "./validate/extensions.js";
 import { findExtends } from "./validate/extends.js";
 import { checkResources } from "./validate/resources.js";
 import { validateSchemas } from "./validate/schema.js";
@@ -26,6 +27,7 @@ function runChecks(root: string): Checked {
   checkCrossFile(tree, diags);
   checkBlueprint(tree, diags);
   checkResources(tree, diags);
+  checkExtensions(tree, diags);
   if (diags.hasErrors()) return done(null);
 
   const resolved = resolveFactory(tree);

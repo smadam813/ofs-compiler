@@ -70,3 +70,6 @@ test("wrong-typed values do not throw", () => {
   };
   expect(() => run(files)).not.toThrow();
 });
+test("OFS132 counts name: null as unnamed", () => {
+  expect(run(A("triggers:\n  - { provider: schedule, event: cron_fired, schedule: { cron: '0 * * * *', name: null } }\n  - { provider: schedule, event: cron_fired, schedule: { cron: '5 * * * *' } }\n"))).toContain("OFS132");
+});

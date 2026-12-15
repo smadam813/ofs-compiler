@@ -27,7 +27,6 @@ export function splitFrontmatter(
   }
   const block = lines.slice(1, close).join("\n");
   const body = lines.slice(close + 1).join("\n");
-  if (block.trim() === "") return { data: {}, body };
-  const data = parseYamlMapping(block, file, diags);
+  const data = parseYamlMapping(block, file, diags, true);
   return data === null ? null : { data, body };
 }
