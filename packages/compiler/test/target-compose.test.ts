@@ -66,3 +66,12 @@ test("OFS211: secret names that are not environment variable names, once", () =>
 test("OFS211: valid secret names pass", () => expect(target({ "factory.yaml": F + "secrets: [_X, ab_9]\n" }).errors).toEqual([]));
 test("OFS212: an in-use runner image with an embedded newline", () => expect(target(RUN("lx", "node:22\nRUN evil")).errors).toEqual(["OFS212"]));
 test("OFS212: an image with a space", () => expect(target(RUN("lx", "node 22")).errors).toEqual(["OFS212"]));
+test("OFS209: a model of spaces only is empty", () => {
+  expect(target({ "factory.yaml": F.replace("  model: test-model\n", '  harness: { type: claude-code, model: "   " }\n') }).errors).toEqual(["OFS209"]);
+});
+test.each([["a trailing backslash", "node:22\\"], ["a dollar sign", "node:$TAG"], ["a quote", 'node:"22"'], ["a leading dash", "-node"]])("OFS212: an image with %s", (_n, image) => {
+  expect(target(RUN("lx", image)).errors).toEqual(["OFS212"]);
+});
+test.each(["node:22-bookworm", "ghcr.io/acme/base_img:1.2", "localhost:5000/a/b@sha256:0123abcd", "Debian"])("OFS212: %s passes", (image) => {
+  expect(target(RUN("lx", image)).errors).toEqual([]);
+});

@@ -40,6 +40,13 @@ export function loadFactoryTree(rootPath: string, diags: Diagnostics): RawTree {
 
   const abs = (rel: string): string => join(root, ...rel.split("/"));
 
+  /** True when the error only says nothing is there; any other failure (such as no permission) must be reported, not treated as absence. */
+  const isAbsent = (err: unknown): boolean => {
+    const code = (err as { code?: unknown } | null)?.code;
+    return code === "ENOENT" || code === "ENOTDIR";
+  };
+  const reason = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
   const kind = (rel: string): Kind => {
     try {
       const st = lstatSync(abs(rel));
@@ -48,8 +55,10 @@ export function loadFactoryTree(rootPath: string, diags: Diagnostics): RawTree {
         return "other";
       }
       return st.isDirectory() ? "dir" : st.isFile() ? "file" : "other";
-    } catch {
-      return "missing";
+    } catch (err) {
+      if (isAbsent(err)) return "missing";
+      diags.error("OFS002", rel, `Cannot inspect path: ${reason(err)}`);
+      return "other";
     }
   };
 
@@ -59,7 +68,8 @@ export function loadFactoryTree(rootPath: string, diags: Diagnostics): RawTree {
         const r = rel === "" ? name : `${rel}/${name}`;
         return { name, rel: r, kind: kind(r) };
       });
-    } catch {
+    } catch (err) {
+      if (!isAbsent(err)) diags.error("OFS002", rel === "" ? "." : rel, `Cannot read directory: ${reason(err)}`);
       return [];
     }
   };

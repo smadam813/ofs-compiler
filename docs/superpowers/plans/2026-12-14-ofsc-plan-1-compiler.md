@@ -38,7 +38,7 @@ After this plan the emitted folder is complete except for `runtime/`, so `docker
 | Code | Sev | Rule |
 | --- | --- | --- |
 | OFS001 | E | Root is not a directory, or has no `factory.yaml` (§2) |
-| OFS002 | E | File is not valid YAML, or is not a single mapping (§3) |
+| OFS002 | E | File is not valid YAML, or is not a single mapping; or a file or directory in the tree cannot be read (§3) |
 | OFS003 | E | Duplicate mapping key (§3) |
 | OFS004 | E | Frontmatter opening or closing `---` fence missing (§3) |
 | OFS005 | E | `schemaVersion` is not `"0.2.0"` (§1) |
@@ -58,7 +58,7 @@ After this plan the emitted folder is complete except for `runtime/`, so `docker
 | OFS123 | E | A `to` target is not a sibling stage or `end`, or `start.to` targets `end` (§5.3) |
 | OFS124 | E | `end` is not reachable from `start` in a scope (§5.3) |
 | OFS125 | E | Worker containment across nested scopes is cyclic, or the foreman is staffed inside a nested scope (§5.3) |
-| OFS126 | E | Stage prompt file is missing, not a regular file, or outside the Factory root (§5.3) |
+| OFS126 | E | Stage prompt file is missing, not a regular file, outside the Factory root, unreadable, or empty (§5.3) |
 | OFS127 | E | Gate name is a whole number, so its declared order cannot be preserved (§5.3) |
 | OFS130 | E | Automation `worker` does not exist (§5.4) |
 | OFS131 | E | Automation `stage` does not exist, or there is no blueprint (§5.4) |
@@ -83,10 +83,10 @@ After this plan the emitted folder is complete except for `runtime/`, so `docker
 | OFS206 | E | Target: a repository is on a code forge other than `github` |
 | OFS207 | E | Target: a worker's harness type is not `claude-code` |
 | OFS208 | E | Target: two names produce the same emitted identifier |
-| OFS209 | E | Target: a worker's effective harness model is empty |
+| OFS209 | E | Target: a worker's effective harness model is empty or whitespace only |
 | OFS210 | E | Target: a factory, worker or in-use runner name does not produce a valid emitted identifier |
 | OFS211 | E | Target: a secret name is not a valid environment variable name |
-| OFS212 | E | Target: an in-use runner's `dockerImage` contains whitespace or control characters |
+| OFS212 | E | Target: an in-use runner's `dockerImage` is not a plain image reference (letters, digits and `. _ / : @ -` only) |
 | OFS250 | W | Target: automations are not executed |
 | OFS251 | W | Target: webhooks are not executed |
 | OFS252 | W | Target: scorers are not executed |

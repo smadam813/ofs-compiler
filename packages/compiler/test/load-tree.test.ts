@@ -1,4 +1,4 @@
-import { mkdirSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { Diagnostics } from "../src/diagnostics.js";
@@ -61,4 +61,20 @@ test("a root reached through a symbolic link is accepted silently", () => {
   symlinkSync(real, link);
   const d = new Diagnostics(); const t = loadFactoryTree(link, d);
   expect(d.items).toEqual([]); expect(t.factory).not.toBeNull();
+});
+test.skipIf(process.getuid?.() === 0)("a directory that cannot be read is OFS002, not an empty directory", () => {
+  const root = writeTree({ "skills/notes/SKILL.md": "---\nname: notes\ndescription: z\n---\n" });
+  chmodSync(join(root, "skills"), 0o000);
+  const d = new Diagnostics(); const tree = loadFactoryTree(root, d);
+  chmodSync(join(root, "skills"), 0o755);
+  expect(tree.skills).toEqual([]);
+  expect(d.items.map((i) => [i.severity, i.code, i.file])).toEqual([["error", "OFS002", "skills"]]);
+});
+test.skipIf(process.getuid?.() === 0)("an entry that cannot be inspected is OFS002, not a missing entry", () => {
+  const root = writeTree({ "skills/notes/SKILL.md": "---\nname: notes\ndescription: z\n---\n" });
+  chmodSync(join(root, "skills/notes"), 0o000);
+  const d = new Diagnostics(); const tree = loadFactoryTree(root, d);
+  chmodSync(join(root, "skills/notes"), 0o755);
+  expect(tree.skills).toEqual([]);
+  expect(d.items.map((i) => [i.severity, i.code, i.file])).toEqual([["error", "OFS002", "skills/notes/SKILL.md"]]);
 });

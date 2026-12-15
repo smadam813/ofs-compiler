@@ -1,6 +1,7 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Diagnostics } from "../diagnostics.js";
+import { normaliseText } from "../load/frontmatter.js";
 import type { RawTree } from "../load/tree.js";
 import { findForeman } from "./crossfile.js";
 import { isRecord, str } from "./util.js";
@@ -57,7 +58,9 @@ function promptProblem(root: string, file: string): string | null {
     if (i < parts.length - 1) { if (!st.isDirectory()) return "is not a regular file"; }
     else if (!st.isFile()) return "is not a regular file";
   }
-  return null;
+  let text;
+  try { text = readFileSync(abs, "utf8"); } catch { return "cannot be read"; }
+  return normaliseText(text).trim() === "" ? "is empty" : null;
 }
 
 /** OFS120 to OFS127. Skips every value of the wrong type, because schema validation may already have failed. */

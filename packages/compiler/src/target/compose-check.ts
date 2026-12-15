@@ -13,7 +13,8 @@ const list = (names: string[]): string => names.join(", ");
 /** An emitted identifier (image name component, service and directory name). */
 const IDENTIFIER = /^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const UNSAFE_IMAGE = /[\s\x00-\x1f\x7f]/;
+/** The characters a Docker image reference can hold; anything else would change the meaning of the Dockerfile's FROM line. */
+const IMAGE_REF = /^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/;
 const fileFor = (names: string[], of: (n: string) => string): string => (names.length === 1 ? of(names[0]!) : "factory.yaml");
 
 /** Decides, for the Docker Compose target, which declared features are errors, warnings, or run. */
@@ -55,7 +56,7 @@ export function checkComposeTarget(f: ResolvedFactory, diags: Diagnostics): void
   checkCollisions(Object.keys(f.workers), "worker", workerFile, diags);
   checkCollisions(Object.keys(f.runners), "runner", runnerFile, diags);
 
-  const noModel = workers.filter((w) => w.harness.model === "").map((w) => w.name).sort();
+  const noModel = workers.filter((w) => w.harness.model.trim() === "").map((w) => w.name).sort();
   if (noModel.length > 0) {
     diags.error("OFS209", fileFor(noModel, workerFile), `Every worker needs a harness model; worker(s) whose effective model is empty: ${list(noModel)}.`);
   }
@@ -71,8 +72,8 @@ export function checkComposeTarget(f: ResolvedFactory, diags: Diagnostics): void
     diags.error("OFS211", "factory.yaml", `Secret names must be valid environment variable names ([A-Za-z_][A-Za-z0-9_]*); found: ${badSecrets.map((s) => JSON.stringify(s)).join(", ")}.`);
   }
   for (const r of usedRunners) {
-    if (r.image !== undefined && UNSAFE_IMAGE.test(r.image)) {
-      diags.error("OFS212", runnerFile(r.name), `Runner "${r.name}" has a dockerImage ${JSON.stringify(r.image)} that contains whitespace or control characters.`, { path: "/platform/linux/dockerImage" });
+    if (r.image !== undefined && !IMAGE_REF.test(r.image)) {
+      diags.error("OFS212", runnerFile(r.name), `Runner "${r.name}" has a dockerImage ${JSON.stringify(r.image)} that is not a plain image reference (letters, digits and . _ / : @ - only).`, { path: "/platform/linux/dockerImage" });
     }
   }
 

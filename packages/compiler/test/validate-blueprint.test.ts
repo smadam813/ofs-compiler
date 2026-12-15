@@ -1,4 +1,4 @@
-import { symlinkSync } from "node:fs";
+import { chmodSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { Diagnostics } from "../src/diagnostics.js";
@@ -79,4 +79,24 @@ test("OFS127: a gate named with a whole number, once per gate, with its path", (
   expect(d.items.map((i) => [i.code, i.severity, i.path]).sort()).toEqual([
     ["OFS127", "error", "/blueprint/stages/a/gates/0"], ["OFS127", "error", "/blueprint/stages/a/gates/10"]]);
   expect(d.items[0]!.specRef).toBe("§5.3");
+});
+
+const withFile = (content: string | null): Record<string, string | null> => ({
+  ...bp("worker: foreman\nstart: { to: a }\nstages:\n  a: { worker: dev, prompt: { file: stages/a.md }, to: end }"),
+  "stages/a.md": content,
+});
+test("OFS126: a prompt file with text passes", () => expect(run(withFile("Do it.\n"))).toEqual([]));
+test.each([["empty", ""], ["whitespace only", " \n\t\n"], ["a byte-order mark only", "\uFEFF\r\n"]])("OFS126: a prompt file that is %s", (_n, content) => {
+  const d = new Diagnostics();
+  checkBlueprint(loadFactoryTree(writeTree(withFile(content)), d), d);
+  expect(d.items.map((i) => [i.code, i.path])).toEqual([["OFS126", "/blueprint/stages/a/prompt/file"]]);
+  expect(d.items[0]!.message).toContain("is empty");
+});
+test.skipIf(process.getuid?.() === 0)("OFS126: a prompt file that cannot be read", () => {
+  const root = writeTree(withFile("Do it.\n"));
+  chmodSync(join(root, "stages/a.md"), 0o000);
+  const d = new Diagnostics();
+  checkBlueprint(loadFactoryTree(root, d), d);
+  expect(d.items.map((i) => i.code)).toEqual(["OFS126"]);
+  expect(d.items[0]!.message).toContain("cannot be read");
 });
