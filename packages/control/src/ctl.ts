@@ -80,7 +80,8 @@ export async function ctl(argv: string[], io: CtlIO, baseUrl = `http://127.0.0.1
     } catch {
       throw new Refused("The control service is not reachable.");
     }
-    const text = await res.text();
+    let text: string;
+    try { text = await res.text(); } catch { throw new Refused("The control service is not reachable."); }
     if (res.status === 204 && text === "") return null;
     let parsed: unknown;
     try { parsed = JSON.parse(text); } catch { throw new Refused(`The control service sent an unexpected reply (status ${res.status}).`); }

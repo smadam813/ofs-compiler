@@ -162,4 +162,19 @@ describe("ofs-ctl", () => {
     expect(code).toBe(1);
     expect(err).toContain("unexpected reply");
   });
+
+  test("a connection that resets mid-body returns 1 with a plain message", async () => {
+    const http = await import("node:http");
+    const server = http.createServer((_q, res) => {
+      res.writeHead(200, { "content-type": "application/json", "content-length": "100" });
+      res.write("{");
+      setTimeout(() => res.destroy(), 20);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    closers.push(() => { server.closeAllConnections(); return new Promise<void>((r) => server.close(() => r())); });
+    const addr = server.address() as { port: number };
+    let err = "";
+    const code = await ctl(["status"], { out: () => undefined, err: (s) => { err += s; } }, `http://127.0.0.1:${addr.port}`);
+    expect({ code, err }).toEqual({ code: 1, err: "The control service is not reachable.\n" });
+  });
 });

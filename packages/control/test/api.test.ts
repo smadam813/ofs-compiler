@@ -157,6 +157,13 @@ describe("API", () => {
     const { id } = await e.engine.submit("x");
     await e.engine.idle();
     const backlog = await e.store.listEvents(id, 0);
+    const subscribe = e.engine.onEvent.bind(e.engine);
+    let markUnsubscribed!: () => void;
+    const unsubscribed = new Promise<void>((resolve) => { markUnsubscribed = resolve; });
+    e.engine.onEvent = (listener) => {
+      const off = subscribe(listener);
+      return () => { off(); markUnsubscribed(); };
+    };
     const ctrl = new AbortController();
     const r = await fetch(`${e.baseUrl}/tasks/${id}/events?after=0&follow=1`, { signal: ctrl.signal });
     expect(r.status).toBe(200);
@@ -177,8 +184,44 @@ describe("API", () => {
     expect(await next()).toMatchObject({ seq: backlog.length + 1, type: "custom" });
     ctrl.abort();
     await expect(reader.read()).rejects.toThrow();
-    await new Promise((res) => setTimeout(res, 50));
-    // after the disconnect the listener is gone: the server still closes cleanly
-    await e.store.appendEvent(id, "custom", { n: 2 });
+    await unsubscribed; // the test's own timeout is the backstop
+  });
+
+  test("an event appended while the backlog is being read is delivered exactly once", async () => {
+    const e = await env();
+    const { id } = await e.engine.submit("x");
+    await e.engine.idle();
+    const backlog = await e.store.listEvents(id, 0);
+    const original = e.store.listEvents.bind(e.store);
+    let reading!: () => void;
+    const readingStarted = new Promise<void>((r) => { reading = r; });
+    let release!: () => void;
+    const released = new Promise<void>((r) => { release = r; });
+    e.store.listEvents = async (taskId, after) => { reading(); await released; return original(taskId, after); };
+
+    const ctrl = new AbortController();
+    const response = fetch(`${e.baseUrl}/tasks/${id}/events?after=0&follow=1`, { signal: ctrl.signal });
+    await readingStarted;
+    e.store.listEvents = original;
+    await e.store.appendEvent(id, "custom", { n: 1 });
+    release();
+    const r = await response;
+    const reader = r.body!.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    const seqs: number[] = [];
+    const want = backlog.length + 2;
+    const timeout = setTimeout(() => ctrl.abort(), 5000);
+    try {
+      while (seqs.length < want) {
+        if (seqs.length === backlog.length + 1) await e.store.appendEvent(id, "custom", { n: 2 });
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value);
+        let nl: number;
+        while ((nl = buf.indexOf("\n")) >= 0) { seqs.push((JSON.parse(buf.slice(0, nl)) as { seq: number }).seq); buf = buf.slice(nl + 1); }
+      }
+    } finally { clearTimeout(timeout); ctrl.abort(); }
+    expect(seqs).toEqual(Array.from({ length: want }, (_, i) => i + 1));
   });
 });
