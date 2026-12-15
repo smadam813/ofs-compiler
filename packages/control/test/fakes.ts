@@ -50,6 +50,9 @@ export class ScriptedChannel implements AgentChannel {
   calls: ScriptedCall[] = [];
   private queues = new Map<string, Reply[]>();
   private readyFailures = new Map<string, SetupError[]>();
+  private readyHolds = new Map<string, { started: () => void; released: Promise<void> }[]>();
+  /** When set, an aborted turn settles as cancelled only after the promise this returns resolves. */
+  onCancel: (() => Promise<void>) | null = null;
 
   on(purpose: TurnPurpose, stage: string, ...replies: Reply[]): this {
     const key = `${purpose}\u0000${stage}`;
@@ -62,7 +65,26 @@ export class ScriptedChannel implements AgentChannel {
     return this;
   }
 
-  async waitReady(run: Run, _timeoutMs: number): Promise<void> {
+  /** The next waitReady for this worker signals `begun` and stays pending until `release` is called or its signal aborts. */
+  holdReady(worker: string): { begun: Promise<void>; release: () => void } {
+    let started!: () => void;
+    let release!: () => void;
+    const begun = new Promise<void>((r) => { started = r; });
+    const released = new Promise<void>((r) => { release = r; });
+    this.readyHolds.set(worker, [...(this.readyHolds.get(worker) ?? []), { started, released }]);
+    return { begun, release };
+  }
+
+  async waitReady(run: Run, _timeoutMs: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) throw new Error("aborted");
+    const hold = this.readyHolds.get(run.worker)?.shift();
+    if (hold) {
+      hold.started();
+      await new Promise<void>((resolve, reject) => {
+        void hold.released.then(resolve);
+        signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      });
+    }
     const q = this.readyFailures.get(run.worker);
     const err = q?.shift();
     if (err) throw err;
@@ -97,7 +119,10 @@ export class ScriptedChannel implements AgentChannel {
 
     if (signal.aborted) return { ok: false, sessionId: null, kind: "cancelled", message: "cancelled" };
     const aborted = new Promise<TurnOutcome>((resolve) => {
-      signal.addEventListener("abort", () => resolve({ ok: false, sessionId: null, kind: "cancelled", message: "cancelled" }), { once: true });
+      signal.addEventListener("abort", () => {
+        const cancelled: TurnOutcome = { ok: false, sessionId: null, kind: "cancelled", message: "cancelled" };
+        if (this.onCancel) void this.onCancel().then(() => resolve(cancelled)); else resolve(cancelled);
+      }, { once: true });
     });
     return Promise.race([settle(), aborted]);
   }

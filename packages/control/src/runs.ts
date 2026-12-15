@@ -75,7 +75,7 @@ export class RunService {
         const runner = worker && model.factory.runners[worker.runner];
         if (!worker || !runner) throw new TurnFailed(`worker ${current.worker} has no known runner`);
         await driver.ensure({ name: sandboxName(current.taskId, current.id), runner, env: this.sandboxEnv(current) });
-        await channel.waitReady(current, limits.readyTimeoutMs);
+        await channel.waitReady(current, limits.readyTimeoutMs, signal);
       } catch (e) {
         if (signal.aborted) { await finish({ ok: false, kind: "cancelled", message: "cancelled" }); throw new TurnCancelled(); }
         if (e instanceof SetupError) {

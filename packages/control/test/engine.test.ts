@@ -202,6 +202,45 @@ describe("Engine", () => {
     h.release();
   });
 
+  test("cancel while the sandbox is getting ready returns promptly, and a command made meanwhile is served", async () => {
+    const e = env();
+    const held = e.channel.holdReady("foreman");
+    const first = await e.engine.submit("first");
+    await held.begun;
+    const cancelling = e.engine.cancel(first.id);
+    const submitting = e.engine.submit("second");
+    expect((await cancelling).status).toBe("cancelled");
+    const second = await submitting;
+    await e.engine.idle();
+    expect((await e.store.getTask(first.id))!.status).toBe("cancelled");
+    expect((await e.store.getTask(second.id))!.status).toBe("done");
+    const firstRuns = (await e.store.listRuns(first.id)).map((r) => r.id);
+    expect(e.channel.calls.filter((c) => firstRuns.includes(c.runId))).toEqual([]);
+    held.release();
+  });
+
+  test("cancel writes cancelled only after the aborted walk has returned", async () => {
+    const e = env();
+    const h = hold();
+    e.channel.on("stage", "a", h.reply);
+    let aborted!: () => void;
+    let settle!: () => void;
+    const sawAbort = new Promise<void>((r) => { aborted = r; });
+    const settled = new Promise<void>((r) => { settle = r; });
+    e.channel.onCancel = () => { aborted(); return settled; };
+    const t = await e.engine.submit("p");
+    await h.begun;
+    let done = false;
+    const cancelling = e.engine.cancel(t.id).then((x) => { done = true; return x; });
+    await sawAbort;
+    expect(done).toBe(false);
+    expect((await e.store.getTask(t.id))!.status).toBe("running");
+    settle();
+    expect((await cancelling).status).toBe("cancelled");
+    expect(await statuses(e, t.id)).toEqual(["running", "cancelled"]);
+    h.release();
+  });
+
   test("after cancel the next queued task starts", async () => {
     const e = env();
     const h = hold();
@@ -286,6 +325,23 @@ describe("Engine", () => {
     const failed = (await e.store.getTask(first.id))!;
     expect(failed.status).toBe("failed");
     expect(failed.reason).toMatch(/^internal error: .*ghost/);
+    expect((await e.store.getTask(second.id))!.status).toBe("done");
+  });
+
+  test("a walk that rejects after the walker wrote done leaves the task done, and the queue goes on", async () => {
+    const e = env();
+    const destroy = e.driver.destroy.bind(e.driver);
+    let broken = true;
+    e.driver.destroy = async (name: string) => {
+      if (broken) { broken = false; throw new Error("docker went away"); }
+      return destroy(name);
+    };
+    const first = await e.engine.submit("first");
+    const second = await e.engine.submit("second");
+    await e.engine.idle();
+    expect(broken).toBe(false);
+    expect((await e.store.getTask(first.id))!).toMatchObject({ status: "done", reason: null });
+    expect(await statuses(e, first.id)).toEqual(["running", "done"]);
     expect((await e.store.getTask(second.id))!.status).toBe("done");
   });
 

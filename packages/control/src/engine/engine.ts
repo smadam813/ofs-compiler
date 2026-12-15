@@ -225,7 +225,8 @@ export class Engine {
     const message = error instanceof Error ? error.message : String(error);
     try {
       const task = await this.store.getTask(id);
-      if (task && task.status !== "cancelled") await this.setStatus(id, "failed", `internal error: ${message}`);
+      // A status the walker or a human already wrote stands; only a task left running has no one else to settle it.
+      if (task && task.status === "running") await this.setStatus(id, "failed", `internal error: ${message}`);
     } catch { /* the store is failing too; the task stays as it is */ }
     try { await this.deps.runs.stopAll(id); } catch { /* best effort */ }
   }

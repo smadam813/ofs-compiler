@@ -202,6 +202,23 @@ describe("RunService", () => {
     await expect(svc.ask(run, q(), pre.signal)).rejects.toBeInstanceOf(TurnCancelled);
   });
 
+  test("an abort while waiting for the sandbox to be ready throws TurnCancelled at once, with no turn sent and no retry", async () => {
+    const { svc, store, channel } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    const held = channel.holdReady("dev");
+    const ac = new AbortController();
+    const asked = svc.ask(run, q(), ac.signal);
+    await held.begun;
+    ac.abort();
+    await expect(asked).rejects.toBeInstanceOf(TurnCancelled);
+    expect(channel.calls).toEqual([]);
+    const started = (await store.listEvents(t.id, 0)).filter((e) => e.type === "turn.started");
+    expect(started).toHaveLength(1);
+    expect((await store.listEvents(t.id, 0)).filter((e) => e.type === "turn.finished").map((e) => e.data["kind"])).toEqual(["cancelled"]);
+    held.release();
+  });
+
   test("sandboxEnv holds only the worker's secrets, the token and model settings", async () => {
     const { svc, store } = setup({ secretsOf: ["DEV_SECRET"], env: { DEV_SECRET: "dev-val", GITHUB_TOKEN: "gh" } });
     const t = await store.createTask("p");

@@ -24,8 +24,11 @@ export class SetupError extends Error {
 }
 
 export interface AgentChannel {
-  /** Resolves when the run's agent has reported ready. Rejects with SetupError on setup_failed or after timeoutMs. */
-  waitReady(run: Run, timeoutMs: number): Promise<void>;
+  /**
+   * Resolves when the run's agent has reported ready. Rejects with SetupError on setup_failed or after timeoutMs.
+   * Aborting the signal rejects promptly, with any error: the caller checks its signal.
+   */
+  waitReady(run: Run, timeoutMs: number, signal?: AbortSignal): Promise<void>;
   /** Never rejects: every failure is an outcome. Aborting the signal cancels the turn and gives kind "cancelled". */
   turn(run: Run, req: TurnRequest, onEvent: (e: TurnEvent) => void, signal: AbortSignal): Promise<TurnOutcome>;
 }
