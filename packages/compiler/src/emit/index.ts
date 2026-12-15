@@ -5,7 +5,9 @@ import type { Diagnostics } from "../diagnostics.js";
 import type { RawTree } from "../load/tree.js";
 import { runnersInUse } from "../target/compose-check.js";
 import { slug } from "../target/names.js";
-import { renderComposeTarget, renderComposeYaml } from "./compose-yaml.js";
+import { renderControlDockerfile } from "./control-dockerfile.js";
+import { RUNTIME_FILES } from "./runtime.js";
+import { composeProject, renderComposeTarget, renderComposeYaml } from "./compose-yaml.js";
 import { renderEnvExample } from "./env-example.js";
 import { renderRunnerDockerfile } from "./runner-dockerfile.js";
 import { renderWrapper } from "./wrapper.js";
@@ -108,7 +110,11 @@ All commands except \`up\` and \`down\` run \`${CONTROL_CLI}\` inside the contro
 
 ## Runtime
 
-The \`runtime/\` folder, which holds the control service, is supplied by the build that includes the runtime. Until it is present, \`docker compose up\` cannot build the control service.
+The \`runtime/\` folder holds the control service and the runner agent, with the Dockerfile that builds the control service's image. \`./factory down\` stops the services and removes the sandbox containers, but keeps the database volume and the run volumes, so a task can be retried after the next \`up\`. To remove the run volumes as well:
+
+\`\`\`text
+docker volume rm $(docker volume ls -q --filter label=ofs.project=${composeProject(f)})
+\`\`\`
 `;
 }
 
@@ -116,7 +122,7 @@ The \`runtime/\` folder, which holds the control service, is supplied by the bui
 const KEPT = ".env";
 
 /** Writes the whole folder into `dir`, which must not exist yet. */
-function writeFolder(f: ResolvedFactory, tree: RawTree, dir: string): void {
+function writeFolder(f: ResolvedFactory, tree: RawTree, dir: string, runtimeDir: string): void {
   const files = new Map<string, string>();
   files.set("compose.yaml", renderComposeYaml(f));
   files.set(COMPOSE_TARGET_FILE, JSON.stringify(renderComposeTarget(f), null, 2) + "\n");
@@ -124,6 +130,7 @@ function writeFolder(f: ResolvedFactory, tree: RawTree, dir: string): void {
   files.set(".env.example", renderEnvExample(f));
   files.set("README.md", renderReadme(f));
   files.set("factory", renderWrapper(f));
+  files.set("runtime/Dockerfile", renderControlDockerfile());
   for (const name of runnersInUse(f)) {
     const runner: ResolvedRunner = f.runners[name] ?? { ...DEFAULT_RUNNER, setupCommands: [] };
     files.set(`runners/${slug(name)}/Dockerfile`, renderRunnerDockerfile(runner));
@@ -136,6 +143,10 @@ function writeFolder(f: ResolvedFactory, tree: RawTree, dir: string): void {
     writeFileSync(abs, content);
   }
   chmodSync(join(dir, "factory"), 0o755);
+  for (const rel of RUNTIME_FILES) {
+    mkdirSync(dirname(join(dir, "runtime", rel)), { recursive: true });
+    copyFileSync(join(runtimeDir, rel), join(dir, "runtime", rel));
+  }
 
   for (const w of Object.values(f.workers)) {
     const own = tree.workers[w.name]?.skills ?? [];
@@ -152,7 +163,7 @@ function writeFolder(f: ResolvedFactory, tree: RawTree, dir: string): void {
  * Builds a sibling folder, copies the top-level `.env` of a previous build into it, then swaps it in.
  * On an I/O error it throws, and `outDir` is as it was before the call; no temporary sibling is left.
  */
-export function emitCompose(f: ResolvedFactory, tree: RawTree, outDir: string): void {
+export function emitCompose(f: ResolvedFactory, tree: RawTree, outDir: string, runtimeDir: string): void {
   const out = resolve(outDir);
   const fresh = `${out}.ofsc-new-${process.pid}`;
   const old = `${out}.ofsc-old-${process.pid}`;
@@ -161,7 +172,7 @@ export function emitCompose(f: ResolvedFactory, tree: RawTree, outDir: string): 
     rmSync(fresh, { recursive: true, force: true });
     rmSync(old, { recursive: true, force: true });
     mkdirSync(dirname(out), { recursive: true });
-    writeFolder(f, tree, fresh);
+    writeFolder(f, tree, fresh, runtimeDir);
     const hadPrevious = existsSync(out);
     if (hadPrevious) {
       if (existsSync(join(out, KEPT))) copyFileSync(join(out, KEPT), join(fresh, KEPT));

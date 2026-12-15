@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { listFiles, errorCodes, writeTree } from "./helpers.js";
+import { FIXTURE_RUNTIME, listFiles, errorCodes, writeTree } from "./helpers.js";
 
 // Lets a test make chosen renameSync calls fail; every other call goes to the real function.
 const failing = vi.hoisted(() => ({ when: (_from: string, _to: string): boolean => false }));
@@ -19,7 +19,7 @@ const listing = (dir: string): Record<string, string> => Object.fromEntries(list
 
 function previousBuild(): string {
   const out = join(tmp(), "b");
-  expect(errorCodes(build(writeTree({}), out).diagnostics)).toEqual([]);
+  expect(errorCodes(build(writeTree({}), out, { runtimeDir: FIXTURE_RUNTIME }).diagnostics)).toEqual([]);
   writeFileSync(join(out, ".env"), "GITHUB_TOKEN=kept\n");
   return out;
 }
@@ -27,7 +27,7 @@ function previousBuild(): string {
 test("a failure on the second rename puts the previous build back and leaves no sibling", () => {
   const out = previousBuild(); const before = listing(out);
   failing.when = (from, to) => to === out && from.includes(".ofsc-new-");   // moving the new folder into place fails
-  const r = build(writeTree({ "workers/foreman/worker.md": "---\nworkerRole: foreman\n---\nChanged.\n" }), out);
+  const r = build(writeTree({ "workers/foreman/worker.md": "---\nworkerRole: foreman\n---\nChanged.\n" }), out, { runtimeDir: FIXTURE_RUNTIME });
   expect(r.diagnostics.filter((d) => d.severity === "error").map((d) => d.code)).toEqual(["OFS302"]);
   expect(listing(out)).toEqual(before);
   expect(readdirSync(dirname(out)).filter((n) => n.includes(".ofsc-"))).toEqual([]);
@@ -36,7 +36,7 @@ test("a failure on the second rename puts the previous build back and leaves no 
 test("when the restore also fails, the message names where the previous build is", () => {
   const out = previousBuild();
   failing.when = (_from, to) => to === out;   // the swap and the restore both fail
-  const r = build(writeTree({}), out);
+  const r = build(writeTree({}), out, { runtimeDir: FIXTURE_RUNTIME });
   const err = r.diagnostics.find((d) => d.code === "OFS302")!;
   expect(err.message).toMatch(/left at .*\.ofsc-old-\d+/);
   const old = readdirSync(dirname(out)).find((n) => n.includes(".ofsc-old-"))!;

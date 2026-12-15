@@ -1,20 +1,22 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import YAML from "yaml";
 import { expect, test } from "vitest";
 import { Diagnostics } from "../src/diagnostics.js";
+import { renderControlDockerfile } from "../src/emit/control-dockerfile.js";
+import { RUNTIME_FILES } from "../src/emit/runtime.js";
 import { checkOutDir, emitCompose, renderComposeTarget, renderComposeYaml, renderEnvExample, renderRunnerDockerfile, renderWrapper } from "../src/emit/index.js";
 import { loadFactoryTree } from "../src/load/tree.js";
 import { resolveFactory } from "../src/resolve/index.js";
 import { validateSchemas } from "../src/validate/schema.js";
-import { MINIMAL, listFiles, resolved, writeTree } from "./helpers.js";
+import { FIXTURE_RUNTIME, MINIMAL, listFiles, resolved, writeTree } from "./helpers.js";
 
 function rebuildInto(out: string, files: Record<string, string | null>): string {
   const diags = new Diagnostics();
   const tree = loadFactoryTree(writeTree(files), diags);
   validateSchemas(tree, diags);
-  emitCompose(resolveFactory(tree), tree, out);
+  emitCompose(resolveFactory(tree), tree, out, FIXTURE_RUNTIME);
   return out;
 }
 const build = (files: Record<string, string | null>): string => rebuildInto(mkdtempSync(join(tmpdir(), "ofsc-out-")), files);
@@ -24,6 +26,7 @@ test("the folder layout", () => {
                       "skills/notes/SKILL.md": "---\nname: notes\ndescription: n\n---\nBody\n", "skills/notes/assets/data.bin": "\u0000\u0001" });
   expect(listFiles(out)).toEqual([".env.example", "README.md", "compose.target.json", "compose.yaml", "factory", "factory.resolved.json",
     "runners/lx/Dockerfile", "runners/ofsc-default/Dockerfile",
+    "runtime/Dockerfile", "runtime/agent/agent.js", "runtime/agent/package.json", "runtime/control/ctl.js", "runtime/control/main.js", "runtime/control/package.json",
     "workers/dev/skills/notes/SKILL.md", "workers/dev/skills/notes/assets/data.bin",
     "workers/foreman/skills/notes/SKILL.md", "workers/foreman/skills/notes/assets/data.bin"]);
   expect(readFileSync(join(out, "workers/dev/skills/notes/assets/data.bin"))).toEqual(Buffer.from("\u0000\u0001"));
@@ -122,7 +125,7 @@ test("symbolic links in a skill are skipped", () => {
   const outside = mkdtempSync(join(tmpdir(), "outside-")); writeFileSync(join(outside, "secret.txt"), "s");
   symlinkSync(outside, join(root, "skills/notes/linkdir")); symlinkSync(join(outside, "secret.txt"), join(root, "skills/notes/link.txt"));
   const diags = new Diagnostics(); const tree = loadFactoryTree(root, diags);
-  const out = mkdtempSync(join(tmpdir(), "ofsc-out-")); emitCompose(resolveFactory(tree), tree, out);
+  const out = mkdtempSync(join(tmpdir(), "ofsc-out-")); emitCompose(resolveFactory(tree), tree, out, FIXTURE_RUNTIME);
   expect(listFiles(out).filter((p) => p.startsWith("workers/foreman/"))).toEqual(["workers/foreman/skills/notes/SKILL.md", "workers/foreman/skills/notes/real.txt"]);
 });
 test("a worker-scoped skill replaces the factory-wide one", () => {
@@ -177,4 +180,22 @@ test.skipIf(!caseInsensitiveTmp)("checkOutDir: a path that differs only in case 
   expect(checkOutDir(root, join(upper, "build"), d)).toBe(false); expect(d.items.map((i) => i.code)).toEqual(["OFS300"]);
   const d2 = new Diagnostics();
   expect(checkOutDir(root, upper, d2)).toBe(false); expect(d2.items.map((i) => i.code)).toEqual(["OFS300"]);
+});
+
+test("the emitted runtime folder is the bundles plus a Dockerfile", () => {
+  const out = build({}); for (const f of RUNTIME_FILES) expect(readFileSync(join(out, "runtime", f))).toEqual(readFileSync(join(FIXTURE_RUNTIME, f)));
+  expect(readdirSync(join(out, "runtime")).sort()).toEqual(["Dockerfile", "agent", "control"]);
+});
+test("the control image runs the bundle and has ofs-ctl on its path", () => {
+  const d = renderControlDockerfile();
+  expect(d.startsWith("FROM node:22-bookworm-slim\n")).toBe(true);
+  expect(d).toContain("COPY control/ /opt/ofs-control/"); expect(d).toContain("/usr/local/bin/ofs-ctl"); expect(d).toContain('CMD ["node", "/opt/ofs-control/main.js"]');
+  expect(d).not.toContain("agent");
+});
+test("the control service has a health check that asks its own API", () => {
+  expect(YAML.parse(renderComposeYaml(resolved({}))).services.control.healthcheck).toEqual({ test: ["CMD", "ofs-ctl", "status"], interval: "2s", timeout: "5s", retries: 30 });
+});
+test("the README no longer says the runtime is missing, and says how to remove volumes", () => {
+  const readme = readFileSync(join(build({}), "README.md"), "utf8");
+  expect(readme).not.toContain("supplied by the build"); expect(readme).toContain("docker volume ls -q --filter label=ofs.project=ofs-");
 });
