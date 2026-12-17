@@ -5,7 +5,7 @@ description: Add a new OFSnnn diagnostic (error or warning) to the ofsc compiler
 
 1. **Check that no existing code covers the rule.** Codes are stable and mean one rule each. Never renumber one, and never widen one to a different rule.
 
-2. **Take the number after the highest one in its group.** Do not fill a gap: it may be a dropped code. List the codes in use:
+2. **Take the number after the highest one in its group.** In 0xx and 1xx the tens digit is the group. A new subject starts the next free ten. Do not fill a gap: it may be a dropped code. List the codes in use:
 
    ```bash
    grep -rhoE 'OFS[0-9]{3}' packages/compiler/src | sort -u
@@ -13,8 +13,13 @@ description: Add a new OFSnnn diagnostic (error or warning) to the ofsc compiler
 
    | Range | Meaning | Where it is raised |
    | --- | --- | --- |
-   | 0xx | Loading, schemas, `extends`, `x-ofsc` | `src/load/`, `src/validate/` |
-   | 1xx | Rules of the spec across files | `src/validate/` |
+   | 00x | Loading files, `schemaVersion` | `src/load/`, `src/validate/schema.ts` |
+   | 01x, 02x, 03x | Schema errors, `extends`, `x-ofsc` | `src/validate/` |
+   | 10x | Repositories, runners, workers | `src/validate/crossfile.ts` |
+   | 12x | Blueprint | `src/validate/blueprint.ts` |
+   | 13x, 14x, 15x | Automations, webhooks, scorers | `src/validate/resources.ts` |
+   | 16x | Benchmarks | `src/validate/resources.ts`, `src/load/tree.ts` |
+   | 17x | Hooks | `src/validate/resources.ts` |
    | 200-249 | Errors: the Compose target cannot run this | `src/target/compose-check.ts` |
    | 250-299 | Warnings: valid, but the Compose target ignores it | `src/target/compose-check.ts` |
    | 3xx | Emitting | `src/emit/`, `src/compile.ts` |

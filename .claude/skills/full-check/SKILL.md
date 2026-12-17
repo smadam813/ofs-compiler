@@ -7,9 +7,10 @@ Run the steps in order from the repository root. Stop at the first failure and f
 
 ## 1. What CI runs
 
-Start a throwaway Postgres on a port that does not clash with a local one:
+Start a throwaway Postgres on a port that does not clash with a local one. The first line removes one left by an interrupted run:
 
 ```bash
+docker rm -f ofs-full-check-pg
 docker run -d --rm --name ofs-full-check-pg -e POSTGRES_USER=ofs -e POSTGRES_PASSWORD=ofs -e POSTGRES_DB=ofs -p 127.0.0.1:55432:5432 postgres:17
 until docker exec ofs-full-check-pg pg_isready -h 127.0.0.1 -U ofs; do sleep 1; done
 ```
