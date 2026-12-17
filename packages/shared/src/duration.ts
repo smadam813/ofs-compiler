@@ -4,7 +4,9 @@ const MINUTE = 60 * SECOND;
 /** Milliseconds as text: `5s`, `1m 5s`. Anything that is not above zero is `0s`. */
 export function formatDuration(ms: number): string {
   if (!(ms > 0)) return "0s";
-  const seconds = Math.round((ms % MINUTE) / SECOND);
-  if (ms < MINUTE) return `${seconds}s`;
-  return `${Math.floor(ms / MINUTE)}m ${seconds}s`;
+  const totalSeconds = Math.round(ms / SECOND);
+  const minutes = Math.floor(totalSeconds / (MINUTE / SECOND));
+  const seconds = totalSeconds % (MINUTE / SECOND);
+  if (minutes === 0) return `${seconds}s`;
+  return `${minutes}m ${seconds}s`;
 }
