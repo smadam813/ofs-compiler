@@ -3,12 +3,10 @@ import type { ResolvedScope } from "@ofsc/shared";
 import { Engine, EngineError } from "../src/engine/engine.js";
 import { routedNote } from "../src/prompts.js";
 import { TurnCancelled } from "../src/runs.js";
-import type { Cursor, TaskEvent, TaskStatus } from "../src/records.js";
+import type { Cursor, TaskEvent, TaskSource, TaskStatus } from "../src/records.js";
 import { sandboxName } from "../src/sandbox/driver.js";
-import { MemoryStore } from "../src/store/memory.js";
-import { ObservedStore } from "../src/store/observed.js";
 import { leaf } from "./fakes.js";
-import { nested, scope, setup } from "./walker-env.js";
+import { engineEnv, hold, nested, scope, setup } from "./walker-env.js";
 
 const review = { name: "review", prompt: "Is it good?", outputs: "a verdict" };
 
@@ -21,24 +19,8 @@ const CHOICE = scope("foreman", "a", [leaf("a", "foreman", [{ stage: "b", when: 
 /** a -> n -> end, where n is a nested scope driven by lead: x -> end. */
 const NESTED = scope("foreman", "a", [leaf("a", "foreman", "n"), nested("n", scope("lead", "x", [leaf("x", "lead", "end")]), "end")]);
 
-/** One store shared by the RunService and the engine, as main.ts will build it. */
-function env(blueprint: ResolvedScope = SIMPLE, workers: string[] = []) {
-  const store = new ObservedStore(new MemoryStore());
-  const e = setup(blueprint, workers, store);
-  const engine = new Engine(e.deps);
-  return { ...e, store, engine };
-}
+const env = (blueprint: ResolvedScope = SIMPLE, workers: string[] = []) => engineEnv(blueprint, workers);
 type Env = ReturnType<typeof env>;
-
-/** A channel reply that signals when its turn starts and holds the turn open until released. */
-function hold(text = "held output") {
-  let started!: () => void;
-  let release!: () => void;
-  const begun = new Promise<void>((r) => { started = r; });
-  const released = new Promise<void>((r) => { release = r; });
-  const reply = async (): Promise<string> => { started(); await released; return text; };
-  return { reply, begun, release };
-}
 
 const statuses = async (e: Env, id: number) => (await e.events(id, "task.status")).map((d) => d["status"]);
 
@@ -434,6 +416,236 @@ describe("Engine", () => {
     expect((await e.store.getTask(first.id))!).toMatchObject({ status: "interrupted" });
     expect((await e.store.getTask(first.id))!.reason).toMatch(/stopped without finishing/);
     expect((await e.store.getTask(second.id))!.status).toBe("done");
+  });
+
+  test("a requeued task gets a later queuedAt, even within the same millisecond or after the clock went back", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-12-14T10:00:00.000Z"));
+    const e = env();
+    const boom = { fail: "error" as const, message: "boom" };
+    e.channel.on("stage", "a", boom, boom, boom, boom, boom, boom);
+    const t = await e.engine.submit("p");
+    await e.engine.idle();
+    const retried = await e.engine.retry(t.id);
+    expect(retried.queuedAt).toBe("2026-12-14T10:00:00.001Z");
+    await e.engine.idle();
+    vi.setSystemTime(Date.parse("2026-12-14T09:00:00.000Z"));
+    const routed = await e.engine.route(t.id, "a");
+    expect(routed.queuedAt).toBe("2026-12-14T10:00:00.002Z");
+    await e.engine.idle();
+    expect((await e.store.getTask(t.id))!).toMatchObject({ status: "failed", queuedAt: routed.queuedAt });
+  });
+
+  describe("tasks for a pull request", () => {
+    const BP = scope("foreman", "a", [leaf("a", "foreman", "end"), leaf("fix", "foreman", "end")]);
+    const source: TaskSource = { automation: "fb", repository: "o/n", pullRequest: 7, items: ["thread-1"], released: false, reported: null };
+    const pending = (blocked: string | null = null) => ({ prompt: "p", stage: "fix", source, blocked });
+
+    /** A feedback task whose only turn is held open. */
+    async function held(e: Env) {
+      const h = hold();
+      e.channel.on("stage", "fix", h.reply);
+      const t = await e.engine.submitFor(pending());
+      await h.begun;
+      return { t, h };
+    }
+
+    test("a task with a stage enters there, not at the start", async () => {
+      const e = env(BP);
+      const t = await e.engine.submitFor(pending());
+      await e.engine.idle();
+      expect(await e.visits(t.id)).toEqual([{ scope: "", stage: "fix", n: 1 }]);
+      expect((await e.store.getTask(t.id))!).toMatchObject({ status: "done", source });
+      expect(e.channel.calls[0]!.prompt).toContain("p");
+      expect(await e.events(t.id, "task.submitted")).toEqual([{ prompt: "p" }]);
+    });
+
+    test("a task created blocked runs only after retry", async () => {
+      const e = env(BP);
+      const t = await e.engine.submitFor(pending("needs a go-ahead"));
+      await e.engine.idle();
+      expect(await e.store.getTask(t.id)).toMatchObject({ status: "blocked", reason: "needs a go-ahead" });
+      expect(await e.events(t.id, "task.status")).toEqual([{ status: "blocked", reason: "needs a go-ahead" }]);
+      expect(e.channel.calls).toEqual([]);
+      await e.engine.retry(t.id);
+      await e.engine.idle();
+      expect((await e.store.getTask(t.id))!.status).toBe("done");
+      expect(await e.visits(t.id)).toEqual([{ scope: "", stage: "fix", n: 1 }]);
+    });
+
+    test.each(["nope", "start", "end", "toString"])("submitFor with the unknown stage %s is refused as invalid and creates nothing", async (stage) => {
+      const e = env(BP);
+      const err = await e.engine.submitFor({ ...pending(), stage }).catch((x: unknown) => x);
+      expect(err).toBeInstanceOf(EngineError);
+      expect(err).toMatchObject({ code: "invalid" });
+      expect((err as Error).message).toContain("a, fix");
+      expect(await e.engine.list()).toEqual([]);
+    });
+
+    test("replacePending changes the prompt and items of a blocked task, which stays blocked and later runs with them", async () => {
+      const e = env(BP);
+      const t = await e.engine.submitFor(pending("wait"));
+      expect(await e.engine.replacePending(t.id, "NEW PROMPT", ["thread-1", "review-2"])).toBe(true);
+      expect(await e.store.getTask(t.id)).toEqual({ ...t, prompt: "NEW PROMPT", source: { ...source, items: ["thread-1", "review-2"] } });
+      await e.engine.retry(t.id);
+      await e.engine.idle();
+      expect(e.channel.calls[0]!.prompt).toContain("NEW PROMPT");
+    });
+
+    test("replacePending changes a queued task, and refuses a running one and a done one", async () => {
+      const e = env(BP);
+      const { t: first, h } = await held(e);
+      const second = await e.engine.submitFor(pending());
+      expect(await e.engine.replacePending(second.id, "q", ["x"])).toBe(true);
+      expect(await e.store.getTask(second.id)).toMatchObject({ status: "queued", prompt: "q", source: { items: ["x"] } });
+      expect(await e.engine.replacePending(first.id, "q", ["x"])).toBe(false);
+      expect(await e.store.getTask(first.id)).toMatchObject({ status: "running", prompt: "p", source });
+      h.release();
+      await e.engine.idle();
+      expect(await e.engine.replacePending(first.id, "q", ["x"])).toBe(false);
+      expect(await e.store.getTask(first.id)).toMatchObject({ status: "done", prompt: "p", source });
+    });
+
+    test("replacePending with what the task has already is true, and writes nothing", async () => {
+      const e = env(BP);
+      const t = await e.engine.submitFor(pending("wait"));
+      const write = vi.spyOn(e.store, "updateTask");
+      expect(await e.engine.replacePending(t.id, "p", ["thread-1"])).toBe(true);
+      expect(write).not.toHaveBeenCalled();
+      expect(await e.engine.replacePending(t.id, "p", ["thread-2"])).toBe(true);
+      expect(await e.engine.replacePending(t.id, "q", ["thread-2"])).toBe(true);
+      expect(write).toHaveBeenCalledTimes(2);
+    });
+
+    test("releasePending cancels and releases a queued and a blocked task, which then never run", async () => {
+      const e = env(BP);
+      const { h } = await held(e);
+      const queued = await e.engine.submitFor(pending());
+      const blocked = await e.engine.submitFor(pending("wait"));
+      for (const t of [queued, blocked]) {
+        expect(await e.engine.releasePending(t.id)).toBe(true);
+        expect(await e.store.getTask(t.id)).toMatchObject({ status: "cancelled", source: { ...source, released: true } });
+      }
+      h.release();
+      await e.engine.idle();
+      expect(e.channel.calls).toHaveLength(1);
+    });
+
+    test("a task that a restart interrupted before any worker got its prompt has not started", async () => {
+      const e = env(BP);
+      const t = await e.store.createTask("p", { source, status: "running" });
+      await e.engine.recover();
+      expect(await e.engine.replacePending(t.id, "q", ["x"])).toBe(true);
+      expect(await e.store.getTask(t.id)).toMatchObject({ status: "interrupted", prompt: "q", source: { items: ["x"] } });
+      expect(await e.engine.releasePending(t.id)).toBe(true);
+      expect(await e.store.getTask(t.id)).toMatchObject({ status: "cancelled", source: { released: true } });
+    });
+
+    test("releasePending leaves a running task and a done one alone", async () => {
+      const e = env(BP);
+      const { t, h } = await held(e);
+      const running = await e.store.getTask(t.id);
+      expect(await e.engine.releasePending(t.id)).toBe(false);
+      expect(await e.store.getTask(t.id)).toEqual(running);
+      h.release();
+      await e.engine.idle();
+      const done = await e.store.getTask(t.id);
+      expect(done!.status).toBe("done");
+      expect(await e.engine.releasePending(t.id)).toBe(false);
+      expect(await e.store.getTask(t.id)).toEqual(done);
+    });
+
+    test("a task that had started and waits to run again is neither replaced nor released", async () => {
+      const e = env(BP);
+      const { t: first, h } = await held(e);
+      // Built by hand, as a retry behind the held task leaves them: one had stopped at a stage, the other after its driver got the prompt but before its cursor was stored.
+      const atStage = await e.store.createTask("p", { source });
+      await e.store.updateTask(atStage.id, { cursor: { scope: [], stage: "fix", phase: "enter", gate: 0 } });
+      const opened = await e.store.createTask("p", { source });
+      await e.runs.runFor(opened.id, [], "foreman");
+      for (const t of [atStage, opened]) {
+        expect(await e.engine.replacePending(t.id, "q", ["x"])).toBe(false);
+        expect(await e.engine.releasePending(t.id)).toBe(false);
+        expect(await e.store.getTask(t.id)).toMatchObject({ status: "queued", prompt: "p", source });
+      }
+      h.release();
+      await e.engine.idle();
+      expect((await e.store.getTask(first.id))!.status).toBe("done");
+    });
+
+    test("release of a running task stops it and leaves it cancelled and released", async () => {
+      const e = env(BP);
+      const { t, h } = await held(e);
+      const runs = await e.store.listRuns(t.id);
+      await e.engine.release(t.id);
+      await e.engine.idle();
+      expect(await e.store.getTask(t.id)).toMatchObject({ status: "cancelled", source: { ...source, released: true } });
+      expect(await statuses(e, t.id)).toEqual(["running", "cancelled"]);
+      for (const r of runs) expect(e.driver.state(sandboxName(t.id, r.id))).toBe("none");
+      h.release();
+    });
+
+    test("release of a task that has ended only marks it", async () => {
+      const e = env(BP);
+      const done = await e.engine.submitFor(pending());
+      await e.engine.idle();
+      const cancelled = await e.engine.submitFor(pending("wait"));
+      await e.engine.cancel(cancelled.id);
+      for (const [t, status] of [[done, "done"], [cancelled, "cancelled"]] as const) {
+        const before = await statuses(e, t.id);
+        await e.engine.release(t.id);
+        expect(await e.store.getTask(t.id)).toMatchObject({ status, source: { ...source, released: true } });
+        expect(await statuses(e, t.id)).toEqual(before);
+      }
+    });
+
+    test("release of a task that finishes while the release waits leaves it done and marks it", async () => {
+      const e = env(BP);
+      let reached!: () => void;
+      let release!: () => void;
+      const atEnd = new Promise<void>((r) => { reached = r; });
+      const released = new Promise<void>((r) => { release = r; });
+      const updateVisit = e.store.updateVisit.bind(e.store);
+      e.store.updateVisit = async (id, patch) => {
+        if (patch.edge === "end") { reached(); await released; }
+        return updateVisit(id, patch);
+      };
+      const t = await e.engine.submitFor(pending());
+      await atEnd;
+      const releasing = e.engine.release(t.id);
+      await new Promise((r) => setTimeout(r, 10));
+      release();
+      await releasing;
+      await e.engine.idle();
+      expect(await e.store.getTask(t.id)).toMatchObject({ status: "done", result: "output of fix", source: { ...source, released: true } });
+      expect(await statuses(e, t.id)).toEqual(["running", "done"]);
+    });
+
+    test("setReported records the stop that was dealt with, and a later stop differs from it", async () => {
+      const e = env(BP);
+      const boom = { fail: "error" as const, message: "boom" };
+      e.channel.on("stage", "fix", boom, boom, boom, boom);
+      const t = await e.engine.submitFor(pending());
+      await e.engine.idle();
+      const stopped = (await e.store.getTask(t.id))!;
+      expect(stopped.status).toBe("failed");
+      await e.engine.setReported(t.id, stopped.queuedAt);
+      expect(await e.store.getTask(t.id)).toEqual({ ...stopped, source: { ...source, reported: stopped.queuedAt } });
+      await e.engine.retry(t.id);
+      await e.engine.idle();
+      const again = (await e.store.getTask(t.id))!;
+      expect(again.status).toBe("failed");
+      expect(again.queuedAt).not.toBe(again.source!.reported);
+    });
+
+    test("a task that no pull request started is refused as a conflict and stays as it is", async () => {
+      const e = env(BP);
+      const t = await e.store.createTask("p", { status: "blocked" });
+      for (const call of [() => e.engine.replacePending(t.id, "q", []), () => e.engine.release(t.id), () => e.engine.releasePending(t.id), () => e.engine.setReported(t.id, t.queuedAt)]) {
+        await expect(call()).rejects.toMatchObject({ name: "EngineError", code: "conflict" });
+      }
+      expect(await e.store.getTask(t.id)).toEqual(t);
+    });
   });
 
   describe("refused commands", () => {

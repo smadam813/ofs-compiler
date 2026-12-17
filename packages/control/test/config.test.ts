@@ -13,6 +13,7 @@ describe("loadConfig", () => {
     expect(c).toEqual({
       databaseUrl: base.OFS_DATABASE_URL, factoryDir: "/ofs", apiPort: 7878, agentPort: 7879,
       limits: { visitsPerStage: 5, visitsPerTask: 30, harnessTurns: 100, turnTimeoutMs: 30 * 60_000, readyTimeoutMs: 15 * 60_000 },
+      maxFeedbackRounds: 3, githubPollMs: 60_000,
     });
   });
   test("ports and factory dir are overridden, and 0 is allowed for ports", () => {
@@ -36,6 +37,17 @@ describe("loadConfig", () => {
       ["OFS_TURN_TIMEOUT_MINUTES", "35792"], ["OFS_READY_TIMEOUT_MINUTES", "100000"],
       ["OFS_API_PORT", "65536"], ["OFS_AGENT_PORT", "70000"], ["OFS_MAX_HARNESS_TURNS", "9".repeat(400)],
     ] as const) {
+      const e = err(() => loadConfig({ ...base, [name]: value }, factoryOf(null)));
+      expect(e).toBeInstanceOf(ConfigError);
+      expect(e.invalid).toEqual([name]);
+    }
+  });
+  test("the feedback variables are overridden, and a value out of range is a ConfigError", () => {
+    const c = loadConfig({ ...base, OFS_MAX_FEEDBACK_ROUNDS: "1", OFS_GITHUB_POLL_SECONDS: "15" }, factoryOf(null));
+    expect([c.maxFeedbackRounds, c.githubPollMs]).toEqual([1, 15_000]);
+    // The longest that a timer can wait, in whole seconds.
+    expect(loadConfig({ ...base, OFS_GITHUB_POLL_SECONDS: "2147483" }, factoryOf(null)).githubPollMs).toBe(2_147_483_000);
+    for (const [name, value] of [["OFS_MAX_FEEDBACK_ROUNDS", "0"], ["OFS_GITHUB_POLL_SECONDS", "14"], ["OFS_GITHUB_POLL_SECONDS", "2147484"]] as const) {
       const e = err(() => loadConfig({ ...base, [name]: value }, factoryOf(null)));
       expect(e).toBeInstanceOf(ConfigError);
       expect(e.invalid).toEqual([name]);

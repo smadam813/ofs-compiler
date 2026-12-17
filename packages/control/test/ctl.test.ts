@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { ctl } from "../src/ctl.js";
+import type { TaskSource } from "../src/records.js";
 import { apiEnv, GATED } from "./api-env.js";
 
 let closers: (() => Promise<void>)[] = [];
@@ -55,6 +56,23 @@ describe("ofs-ctl", () => {
     expect(r.out).toContain("done");
     expect(r.out).toMatch(/a\b.*1.*end/);
     expect(r.out).toContain("output of a");
+  });
+
+  test("status shows where a task for a pull request came from, in place of its prompt", async () => {
+    const e = await env();
+    const source: TaskSource = { automation: "pr-feedback", repository: "o/n", pullRequest: 7, items: [], released: false, reported: null };
+    const { id } = await e.engine.submitFor({ prompt: "the long prompt", stage: "a", source, blocked: "wait" });
+    const list = await e.run("status");
+    expect(list.out).toBe(`${id} blocked - pr-feedback o/n#7\n`);
+    const detail = await e.run("status", String(id));
+    expect(detail.out.split("\n").slice(0, 3)).toEqual([`Task ${id}: blocked (wait)`, "From: pr-feedback, o/n#7", "Position: -"]);
+  });
+
+  test("status <id> of a submitted task has no From line", async () => {
+    const e = await env();
+    const { id } = await e.engine.submit("x");
+    await e.engine.idle();
+    expect((await e.run("status", String(id))).out).not.toContain("From:");
   });
 
   test("status <id> shows an open gate's question", async () => {

@@ -269,7 +269,79 @@
           }
         ],
         "prompt": "Open the pull request and summarise the work."
+      },
+      "answer-feedback": {
+        "kind": "leaf",
+        "name": "answer-feedback",
+        "worker": "engineer",
+        "gates": [],
+        "to": [
+          {
+            "stage": "end"
+          }
+        ],
+        "prompt": "Answer the review feedback."
       }
+    }
+  },
+  "automations": {
+    "pr-feedback": {
+      "name": "pr-feedback",
+      "enabled": true,
+      "prompt": "Answer the feedback on this pull request.",
+      "stage": "answer-feedback",
+      "overrides": [],
+      "triggers": [
+        {
+          "provider": "github",
+          "event": "pull_request_review_submitted",
+          "filter": {
+            "labels": {
+              "in": [
+                "factory"
+              ]
+            },
+            "authors": {
+              "in": [
+                "octocat"
+              ]
+            }
+          }
+        },
+        {
+          "provider": "github",
+          "event": "pull_request_commented",
+          "filter": {
+            "repos": [
+              "acme/storefront"
+            ],
+            "labels": [
+              "factory"
+            ],
+            "authors": [
+              "octocat"
+            ]
+          }
+        }
+      ]
+    },
+    "pr-review": {
+      "name": "pr-review",
+      "enabled": true,
+      "prompt": "Review the open pull requests.",
+      "overrides": [],
+      "triggers": [
+        {
+          "provider": "github",
+          "event": "pull_request_opened",
+          "filter": {}
+        },
+        {
+          "provider": "schedule",
+          "event": "cron_fired",
+          "filter": {}
+        }
+      ]
     }
   },
   "secretNames": [
@@ -279,6 +351,7 @@
   "cloudProviders": null,
   "declared": {
     "automations": [
+      "pr-feedback",
       "pr-review"
     ],
     "webhooks": [

@@ -1,13 +1,14 @@
 import type { Gate, Run, Task, TaskEvent, Visit } from "../records.js";
 
 export interface Store {
-  createTask(prompt: string): Promise<Task>;
+  /** Queued, at the blueprint's start and with no source, unless `extra` says otherwise. */
+  createTask(prompt: string, extra?: Partial<Pick<Task, "stage" | "source" | "status" | "reason">>): Promise<Task>;
   getTask(id: number): Promise<Task | null>;
   /** By id ascending. */
   listTasks(): Promise<Task[]>;
   updateTask(
     id: number,
-    patch: Partial<Pick<Task, "status" | "cursor" | "reason" | "result" | "queuedAt">>,
+    patch: Partial<Pick<Task, "prompt" | "status" | "cursor" | "reason" | "result" | "source" | "queuedAt">>,
   ): Promise<Task>;
   /** The queued task with the oldest queuedAt, then the lowest id. */
   nextQueued(): Promise<Task | null>;

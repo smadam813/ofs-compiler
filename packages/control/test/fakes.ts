@@ -14,7 +14,7 @@ export function factoryOf(blueprint: ResolvedScope | null, workers: string[] = [
     resolvedModelVersion: 1, specVersion: "0.2.0", name: "test-factory",
     repositories: [], foreman: "foreman", workers: all,
     runners: { r: { name: "r", os: "linux", image: "img", setupCommands: [], computerUse: false } },
-    blueprint, secretNames: [], cloudProviders: null,
+    blueprint, automations: {}, secretNames: [], cloudProviders: null,
     declared: { automations: [], webhooks: [], scorers: [], benchmarks: [], integrations: [] },
     warnings: [],
   };
@@ -136,5 +136,53 @@ export class ScriptedChannel implements AgentChannel {
       case "gate_answer": return { satisfied: true, followUp: "" };
       case "transition": throw new Error(`unscripted transition turn for stage ${req.stage}`);
     }
+  }
+}
+
+import type { PrComment, PullRequest, PullRequestSource } from "../src/feedback/source.js";
+
+/** When the comment with this id was written: a higher id is later. */
+export const at = (id: number): string => new Date(id * 1000).toISOString();
+export const by = (author: string | null, id: number, body = `text ${id}`, seen = false): PrComment => ({ id, author, body, url: `https://x/${id}`, postedAt: at(id), seen });
+export const pull = (over: Partial<PullRequest> = {}): PullRequest => ({
+  repository: "o/n", number: 7, title: "T", url: "https://x/pr", branch: "b", headCommit: "c", base: "main",
+  labels: ["factory"], reviews: [], threads: [], comments: [], ...over,
+});
+
+/**
+ * Pull requests kept in memory, as GitHub shows them to the account "me". What is posted becomes a comment by that
+ * account, so a comment of the factory that cannot be told from a person's shows up as new feedback.
+ */
+export class FakePullRequests implements PullRequestSource {
+  posted: { repository: string; pullRequest: number; body: string }[] = [];
+  reads: { repository: string; labels: string[] }[] = [];
+  /** Repositories whose list rejects, each with its error. */
+  failing = new Map<string, Error>();
+  failViewer: Error | null = null;
+  failComment: Error | null = null;
+  /** Runs when a list has been read and before it is returned, so that what happens here is missing from it. */
+  afterRead: (() => Promise<void>) | null = null;
+  private nextId = 1000;
+
+  constructor(public pulls: PullRequest[] = []) {}
+
+  async viewer(): Promise<string> {
+    if (this.failViewer) throw this.failViewer;
+    return "me";
+  }
+
+  async list(repository: string, labels: string[]): Promise<PullRequest[]> {
+    this.reads.push({ repository, labels });
+    const failure = this.failing.get(repository);
+    if (failure) throw failure;
+    const found = structuredClone(this.pulls.filter((p) => p.repository === repository && p.labels.some((l) => labels.includes(l))));
+    await this.afterRead?.();
+    return found;
+  }
+
+  async comment(repository: string, pullRequest: number, body: string): Promise<void> {
+    if (this.failComment) throw this.failComment;
+    this.posted.push({ repository, pullRequest, body });
+    this.pulls.find((p) => p.repository === repository && p.number === pullRequest)?.comments.push(by("me", this.nextId++, body));
   }
 }

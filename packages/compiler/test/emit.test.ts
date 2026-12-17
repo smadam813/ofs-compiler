@@ -27,7 +27,7 @@ test("the folder layout", () => {
                       "skills/notes/SKILL.md": "---\nname: notes\ndescription: n\n---\nBody\n", "skills/notes/assets/data.bin": "\u0000\u0001" });
   expect(listFiles(out)).toEqual([".env.example", "README.md", "compose.target.json", "compose.yaml", "factory", "factory.resolved.json",
     "runners/lx/Dockerfile", "runners/ofsc-default/Dockerfile",
-    "runtime/Dockerfile", "runtime/agent/agent.js", "runtime/agent/package.json", "runtime/control/ctl.js", "runtime/control/main.js", "runtime/control/package.json",
+    "runtime/Dockerfile", "runtime/agent/agent.js", "runtime/agent/package.json", "runtime/agent/reply.js", "runtime/control/ctl.js", "runtime/control/main.js", "runtime/control/package.json",
     "workers/dev/skills/notes/SKILL.md", "workers/dev/skills/notes/assets/data.bin",
     "workers/foreman/skills/notes/SKILL.md", "workers/foreman/skills/notes/assets/data.bin"]);
   expect(readFileSync(join(out, "workers/dev/skills/notes/assets/data.bin"))).toEqual(Buffer.from("\u0000\u0001"));
@@ -218,6 +218,12 @@ describe("runner image starts the agent", () => {
   });
   test("the final stage runs the copied node binary, so a base with too old a C library fails the build", () => {
     expect(d.indexOf("RUN /opt/ofs-agent/node --version")).toBeGreaterThan(d.indexOf("COPY --from=agent"));
+  });
+  test("ofs-reply is on the path, after the agent is copied and before the ofs user takes over", () => {
+    const line = String.raw`RUN printf '#!/bin/sh\nexec /opt/ofs-agent/node /opt/ofs-agent/reply.js "$@"\n' > /usr/local/bin/ofs-reply && chmod 0755 /usr/local/bin/ofs-reply`;
+    const at = d.split("\n").indexOf(line);
+    expect(at).toBeGreaterThan(d.split("\n").indexOf("COPY --from=agent /opt/ofs-agent /opt/ofs-agent"));
+    expect(at).toBeLessThan(d.split("\n").indexOf("USER ofs"));
   });
   test("the final stage installs what the copied node binary links against", () => { expect(d).toMatch(/apt-get install[^\n]*\blibstdc\+\+6\b/); });
   test("the GitHub CLI download is checked against a pinned checksum", () => {

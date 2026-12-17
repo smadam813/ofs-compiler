@@ -39,6 +39,17 @@ export function storeContract(name: string, make: () => Promise<Store>): void {
       expect(w.cursor).toBeNull();
     });
 
+    const source = { automation: "fb", repository: "o/n", pullRequest: 7, items: ["thread-1"], released: false, reported: null };
+
+    test("a task keeps its stage and source, and both are null by default", async () => {
+      const s = await fresh();
+      expect(await s.createTask("p")).toMatchObject({ stage: null, source: null, status: "queued" });
+      const t = await s.createTask("p", { stage: "fix", source, status: "blocked", reason: "why" });
+      expect(await s.getTask(t.id)).toMatchObject({ stage: "fix", source, status: "blocked", reason: "why" });
+      await s.updateTask(t.id, { prompt: "q", source: { ...source, released: true } });
+      expect(await s.getTask(t.id)).toMatchObject({ prompt: "q", source: { ...source, released: true }, stage: "fix" });
+    });
+
     test("a returned task is a copy: changing it does not change the store", async () => {
       const s = await fresh();
       const t = await s.createTask("p");

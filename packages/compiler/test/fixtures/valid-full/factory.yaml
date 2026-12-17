@@ -68,3 +68,7 @@ blueprint:
       worker: foreman
       prompt: Open the pull request and summarise the work.
       to: end
+    answer-feedback:
+      worker: engineer
+      prompt: Answer the review feedback.
+      to: end

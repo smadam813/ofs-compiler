@@ -1,5 +1,6 @@
 import type { ResolvedEdge, ResolvedScope, ResolvedScopeStage, ResolvedStage } from "@ofsc/shared";
 import type { Limits } from "../src/config.js";
+import { Engine } from "../src/engine/engine.js";
 import { walk } from "../src/engine/walker.js";
 import type { WalkerDeps } from "../src/engine/walker.js";
 import { toModel } from "../src/model.js";
@@ -7,6 +8,7 @@ import { RunService } from "../src/runs.js";
 import { MemorySandboxDriver } from "../src/sandbox/driver.js";
 import { EnvSecretProvider } from "../src/secrets.js";
 import { MemoryStore } from "../src/store/memory.js";
+import { ObservedStore } from "../src/store/observed.js";
 import type { Store } from "../src/store/store.js";
 import { factoryOf, ScriptedChannel } from "./fakes.js";
 
@@ -46,4 +48,22 @@ export function setup(blueprint: ResolvedScope | null, workers: string[] = [], s
   const visits = async (id: number) => (await store.listVisits(id)).map((v) => ({ scope: v.scopeKey, stage: v.stage, n: v.n }));
   const events = async (id: number, type: string) => (await store.listEvents(id, 0)).filter((e) => e.type === type).map((e) => e.data);
   return { model, store, driver, channel, runs, deps, start, go, visits, events };
+}
+
+/** One store shared by the RunService and the engine, as main.ts builds it. */
+export function engineEnv(blueprint: ResolvedScope | null, workers: string[] = []) {
+  const store = new ObservedStore(new MemoryStore());
+  const e = setup(blueprint, workers, store);
+  const engine = new Engine(e.deps);
+  return { ...e, store, engine };
+}
+
+/** A channel reply that signals when its turn starts and holds the turn open until released. */
+export function hold(text = "held output") {
+  let started!: () => void;
+  let release!: () => void;
+  const begun = new Promise<void>((r) => { started = r; });
+  const released = new Promise<void>((r) => { release = r; });
+  const reply = async (): Promise<string> => { started(); await released; return text; };
+  return { reply, begun, release };
 }

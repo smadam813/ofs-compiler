@@ -13,7 +13,7 @@ export const GITHUB_CLI_SHA256: Record<"amd64" | "arm64", string> = {
 
 const PLATFORMS: Record<string, string> = { x86_64: "linux/amd64", aarch64: "linux/arm64" };
 
-/** Renders a runner image: the runner's base image plus git, the GitHub CLI, the agent and a non-root user.
+/** Renders a runner image: the runner's base image plus git, the GitHub CLI, the agent, `ofs-reply` and a non-root user.
  * The agent is installed in a separate stage and brings its own Node binary, so the base image needs no Node.
  * setupCommands are not included: the runtime runs them at every sandbox start, in the workspace. */
 export function renderRunnerDockerfile(r: ResolvedRunner): string {
@@ -53,6 +53,7 @@ export function renderRunnerDockerfile(r: ResolvedRunner): string {
     "COPY --from=agent /opt/ofs-agent /opt/ofs-agent",
     "# Fails the build, not every sandbox start, when the base image's C library is too old for this node.",
     "RUN /opt/ofs-agent/node --version",
+    String.raw`RUN printf '#!/bin/sh\nexec /opt/ofs-agent/node /opt/ofs-agent/reply.js "$@"\n' > /usr/local/bin/ofs-reply && chmod 0755 /usr/local/bin/ofs-reply`,
     "",
     "RUN useradd --create-home ofs",
     "RUN mkdir -p /ofs/run && chown -R ofs /ofs",

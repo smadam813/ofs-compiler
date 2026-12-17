@@ -2,18 +2,20 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import type { ResolvedFactory } from "@ofsc/shared";
 import { ConfigError } from "../src/config.js";
 import { start } from "../src/main.js";
 import type { Started } from "../src/main.js";
 import { MemorySandboxDriver } from "../src/sandbox/driver.js";
 import { MemoryStore } from "../src/store/memory.js";
-import { factoryOf } from "./fakes.js";
+import { by, factoryOf, FakePullRequests, leaf, pull } from "./fakes.js";
+import { scope } from "./walker-env.js";
 
 const dirs: string[] = [];
 const started: Started[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const s of started.splice(0)) await s.stop();
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
@@ -37,8 +39,8 @@ const envFor = (dir: string, extra: Record<string, string> = {}): Record<string,
   OFS_MODEL_API_KEY: "k", OFS_API_PORT: "0", OFS_AGENT_PORT: "0", ...extra,
 });
 
-const begin = async (env: Record<string, string>, store = new MemoryStore()): Promise<Started> => {
-  const s = await start(env, { store, driver: new MemorySandboxDriver() });
+const begin = async (env: Record<string, string>, store = new MemoryStore(), pullRequests?: FakePullRequests): Promise<Started> => {
+  const s = await start(env, { store, driver: new MemorySandboxDriver(), pullRequests });
   started.push(s);
   return s;
 };
@@ -100,4 +102,50 @@ test("a missing factory.resolved.json is an error naming the file", async () => 
   const dir = mkdtempSync(join(tmpdir(), "ofs-main-"));
   dirs.push(dir);
   await expect(start(envFor(dir), { store: new MemoryStore() })).rejects.toThrow(/factory\.resolved\.json/);
+});
+
+/** A factory that answers comments on the pull requests of o/n. */
+function answering(enabled = true): ResolvedFactory {
+  const f = factoryOf(scope("foreman", "a", [leaf("a", "foreman", "end"), leaf("fix", "foreman", "end")]));
+  f.repositories = [{ owner: "o", name: "n", codeForge: "github", deferred: false }];
+  f.automations["fb"] = {
+    name: "fb", enabled, stage: "fix", prompt: "Answer it.", overrides: [],
+    triggers: [{ provider: "github", event: "pull_request_commented", filter: { labels: ["factory"], authors: ["me"] } }],
+  };
+  return f;
+}
+const TOKEN = "ghp_not_a_real_token";
+const commented = () => new FakePullRequests([pull({ comments: [by("me", 1)] })]);
+
+test("a comment on a pull request becomes a task without a command, and stop ends the polling", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "setTimeout", "clearTimeout"] });
+  try {
+    const store = new MemoryStore();
+    const source = commented();
+    const s = await begin(envFor(emit(answering()), { GITHUB_TOKEN: TOKEN, OFS_GITHUB_POLL_SECONDS: "20" }), store, source);
+    await vi.waitFor(async () => expect(await store.listTasks()).toMatchObject([{ stage: "fix", source: { automation: "fb", pullRequest: 7, items: ["comment-1"] } }]));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(source.reads).toHaveLength(2);
+    await s.stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(source.reads).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("without an enabled feedback automation no pull request is read", async () => {
+  const source = commented();
+  await begin(envFor(emit(answering(false)), { GITHUB_TOKEN: TOKEN }), new MemoryStore(), source);
+  await new Promise((r) => setTimeout(r, 20));
+  expect(source.reads).toEqual([]);
+});
+
+test("a check that fails is logged without the token", async () => {
+  const lines: string[] = [];
+  vi.spyOn(process.stderr, "write").mockImplementation((s) => { lines.push(String(s)); return true; });
+  const source = commented();
+  source.failing.set("o/n", new Error(`refused ${TOKEN}`));
+  await begin(envFor(emit(answering()), { GITHUB_TOKEN: TOKEN }), new MemoryStore(), source);
+  await vi.waitFor(() => expect(lines).toEqual(["feedback: fb, o/n: refused ***\n"]));
 });

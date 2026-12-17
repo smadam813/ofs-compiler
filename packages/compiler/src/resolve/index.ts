@@ -2,6 +2,7 @@ import { RESOLVED_MODEL_VERSION, SPEC_VERSION, type ResolvedFactory, type Resolv
 import type { RawTree } from "../load/tree.js";
 import { declaredRepos, findForeman } from "../validate/crossfile.js";
 import { isRecord, str } from "../validate/util.js";
+import { resolveAutomations } from "./automations.js";
 import { resolveBlueprint } from "./blueprint.js";
 import { resolveRunners, resolveWorkers } from "./workers.js";
 
@@ -33,6 +34,7 @@ export function resolveFactory(tree: RawTree): ResolvedFactory {
     workers,
     runners: resolveRunners(tree, workers),
     blueprint: resolveBlueprint(tree),
+    automations: resolveAutomations(tree),
     secretNames: [...secrets].sort(),
     cloudProviders: data.cloudProviders ?? null,
     declared: {

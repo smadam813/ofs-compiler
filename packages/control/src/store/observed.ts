@@ -26,7 +26,7 @@ export class ObservedStore implements Store {
     return event;
   }
 
-  createTask(prompt: string): Promise<Task> { return this.inner.createTask(prompt); }
+  createTask(prompt: string, extra?: Parameters<Store["createTask"]>[1]): Promise<Task> { return this.inner.createTask(prompt, extra); }
   getTask(id: number): Promise<Task | null> { return this.inner.getTask(id); }
   listTasks(): Promise<Task[]> { return this.inner.listTasks(); }
   updateTask(id: number, patch: Parameters<Store["updateTask"]>[1]): Promise<Task> { return this.inner.updateTask(id, patch); }

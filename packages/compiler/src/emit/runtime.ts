@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { Diagnostics } from "../diagnostics.js";
 
 /** The files `npm run build` writes into the bundle folder, relative to it. */
-export const RUNTIME_FILES = ["control/main.js", "control/ctl.js", "control/package.json", "agent/agent.js", "agent/package.json"] as const;
+export const RUNTIME_FILES = ["control/main.js", "control/ctl.js", "control/package.json", "agent/agent.js", "agent/reply.js", "agent/package.json"] as const;
 
 /** `packages/compiler/dist-runtime`, whether this file runs from `src/emit` or `dist/emit`. */
 export function defaultRuntimeDir(): string {

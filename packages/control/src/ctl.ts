@@ -2,7 +2,7 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { CONTROL_PORT } from "@ofsc/shared";
-import type { Gate, Task, TaskEvent, Visit } from "./records.js";
+import type { Gate, Task, TaskEvent, TaskSource, Visit } from "./records.js";
 
 export interface CtlIO { out(s: string): void; err(s: string): void }
 
@@ -27,6 +27,7 @@ interface DetailReply {
 class Refused extends Error {}
 
 const position = (t: Task): string => (t.cursor ? `${t.cursor.stage} (${t.cursor.phase})` : "-");
+const pullRequest = (s: TaskSource): string => `${s.repository}#${s.pullRequest}`;
 const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
 
 function clock(iso: string): string {
@@ -57,6 +58,7 @@ const eventLine = (e: TaskEvent): string => `${clock(e.at)} ${e.type.padEnd(15)}
 function detailText(r: DetailReply): string {
   const t = r.task;
   let out = `Task ${t.id}: ${t.status}${t.reason ? ` (${t.reason})` : ""}\n`;
+  if (t.source) out += `From: ${t.source.automation}, ${pullRequest(t.source)}\n`;
   out += `Position: ${position(t)}\n`;
   if (r.gate) out += `Open gate "${r.gate.name}": ${r.gate.question}\n${r.gate.context}\n`;
   for (const v of r.visits) out += `Visit: ${v.scopeKey ? `${v.scopeKey}/` : ""}${v.stage} #${v.n} -> ${v.edge ?? "-"}\n`;
@@ -143,7 +145,10 @@ export async function ctl(argv: string[], io: CtlIO, baseUrl = `http://127.0.0.1
         if (args.length === 0) {
           const r = (await call("GET", "/tasks")) as { tasks?: Task[] } | null;
           if (!r || !Array.isArray(r.tasks)) throw new Refused("The control service sent an unexpected reply.");
-          for (const t of r.tasks) io.out(`${t.id} ${t.status} ${position(t)} ${oneLine(t.prompt).slice(0, 60)}\n`);
+          for (const t of r.tasks) {
+            const about = t.source ? `${t.source.automation} ${pullRequest(t.source)}` : oneLine(t.prompt).slice(0, 60);
+            io.out(`${t.id} ${t.status} ${position(t)} ${about}\n`);
+          }
           return 0;
         }
         const id = idOf(args[0]);

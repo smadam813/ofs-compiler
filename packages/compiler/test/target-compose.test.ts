@@ -98,3 +98,39 @@ test("OFS214: repositories that share a checkout folder are refused, once, namin
   expect(d.map((x) => x.code)).toEqual(["OFS214"]); expect(d[0]!.message).toContain("x/app"); expect(d[0]!.message).toContain("z/x-app");
 });
 test("OFS214: repositories with the same name and different owners are fine", () => { expect(codes(withRepos(["x/app", "y/app"]))).toEqual([]); });
+
+const BP = "blueprint:\n  worker: foreman\n  start: { to: a }\n  stages:\n    a: { worker: foreman, prompt: p, to: end }\n    fix: { worker: foreman, prompt: p, to: end }\n    n:\n      worker: dev\n      start: { to: inner }\n      stages:\n        inner: { worker: dev, prompt: p, to: end }\n      to: end\n";
+const auto = (fm: string) => ({ "factory.yaml": F + BP, "workers/dev/worker.md": W(""), "automations/fb/automation.md": `---\n${fm}---\nGo\n` });
+const on = (filter: string, event = "pull_request_review_submitted") => `triggers:\n  - { provider: github, event: ${event}, filter: ${filter} }\n`;
+const OK = "{ labels: [factory], authors: [me] }";
+test.each<[string, string, { errors: string[]; warnings: string[] }]>([
+  ["runs: review trigger", "stage: fix\n" + on(OK), { errors: [], warnings: [] }],
+  ["runs: comment trigger, long form", "stage: fix\n" + on("{ labels: { in: [factory] }, authors: { in: [me] }, repos: [acme/app] }", "pull_request_commented"), { errors: [], warnings: [] }],
+  ["disabled: no diagnostics at all", "enabled: false\nstage: fix\n" + on("{ nonsense: 1 }"), { errors: [], warnings: [] }],
+  ["worker target", "worker: dev\n" + on(OK), { errors: [], warnings: ["OFS250"] }],
+  ["no target", on(OK), { errors: [], warnings: ["OFS250"] }],
+  ["nested stage", "stage: inner\n" + on(OK), { errors: [], warnings: ["OFS250"] }],
+  ["override", "worker: dev\nmodel: m\n" + on(OK), { errors: [], warnings: ["OFS250"] }],
+  ["one trigger of two unsupported", "stage: fix\n" + on(OK) + "  - { provider: github, event: push }\n", { errors: [], warnings: ["OFS250"] }],
+  ["unknown filter key", "stage: fix\n" + on("{ labels: [factory], authors: [me], skip_bots: all }"), { errors: ["OFS215"], warnings: [] }],
+  ["not_in", "stage: fix\n" + on("{ labels: { in: [factory], not_in: [x] }, authors: [me] }"), { errors: ["OFS215"], warnings: [] }],
+  ["wrong form", "stage: fix\n" + on("{ labels: factory, authors: [me] }"), { errors: ["OFS215"], warnings: [] }],
+  ["no authors", "stage: fix\n" + on("{ labels: [factory] }"), { errors: ["OFS216"], warnings: [] }],
+  ["empty labels", "stage: fix\n" + on("{ labels: [], authors: [me] }"), { errors: ["OFS216"], warnings: [] }],
+  ["no filter", "stage: fix\ntriggers:\n  - { provider: github, event: pull_request_commented }\n", { errors: ["OFS216"], warnings: [] }],
+  ["undeclared repository", "stage: fix\n" + on("{ repos: [acme/other], labels: [factory], authors: [me] }"), { errors: ["OFS217"], warnings: [] }],
+])("automation: %s", (_n, fm, expected) => expect(target(auto(fm))).toEqual(expected));
+
+test("automation: a partly supported one is named in OFS250 and filter errors are not reported for it", () => {
+  const d = new Diagnostics(); checkComposeTarget(resolved(auto("stage: fix\n" + on("{ nonsense: 1 }") + "  - { provider: github, event: push }\n")), d);
+  expect(d.items.map((i) => i.code)).toEqual(["OFS250"]); expect(d.items[0]!.message).toContain("fb");
+});
+test("automation: OFS250 names only the ones that do not run", () => {
+  const d = new Diagnostics();
+  checkComposeTarget(resolved({ ...auto("stage: fix\n" + on(OK)), "automations/other/automation.md": "---\ntriggers:\n  - { provider: github, event: push }\n---\nGo\n" }), d);
+  expect(d.items).toHaveLength(1); expect(d.items[0]!.message).toContain("other"); expect(d.items[0]!.message).not.toContain("fb");
+});
+test("automation: the diagnostics name the file and the path", () => {
+  const d = new Diagnostics(); checkComposeTarget(resolved(auto("stage: fix\n" + on("{ labels: [factory], skip: 1 }"))), d);
+  expect(d.items.map((i) => [i.code, i.file, i.path])).toEqual([["OFS215", "automations/fb/automation.md", "/triggers/0/filter/skip"], ["OFS216", "automations/fb/automation.md", "/triggers/0/filter"]]);
+});
