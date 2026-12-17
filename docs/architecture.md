@@ -24,9 +24,9 @@ Every stage reports into one collector, so that one run lists as many problems a
 
 | Treatment | Applies to |
 | --- | --- |
-| Runs | Workers, skills, Linux runners, inline blueprints, secrets, MCP servers, GitHub repositories, the `claude-code` harness and the `model` shorthand for it |
-| Warns, then is ignored | Automations, webhooks, scorers, benchmarks, integrations, `harness.reasoningLevel`, `registryCredentialSecretName`, a macOS or Windows runner no worker uses, workers other than the foreman when there is no blueprint |
-| Is refused | Hooks and network policies that apply to any worker, `cloudProviders`, `extends`, a macOS or Windows runner in use, computer use, code forges other than GitHub, other harness types |
+| Runs | Workers, skills, Linux runners, inline blueprints, secrets, MCP servers, GitHub repositories, the `claude-code` harness and the `model` shorthand for it, [automations that start from pull request feedback](#automations) |
+| Warns, then is ignored | Every other enabled automation (OFS250 names them), webhooks, scorers, benchmarks, integrations, `harness.reasoningLevel`, `registryCredentialSecretName`, a macOS or Windows runner no worker uses, workers other than the foreman when there is no blueprint |
+| Is refused | Hooks and network policies that apply to any worker, `cloudProviders`, `extends`, a macOS or Windows runner in use, computer use, code forges other than GitHub, other harness types, a feedback automation with a filter the runtime cannot apply (OFS215), with no or empty `labels` or `authors` (OFS216) or for a repository the factory does not declare (OFS217) |
 
 The spec requires unsupported hooks to be refused. Refusing network policies and cloud identity as well is this project's choice, for the first reason under [Aims](#aims).
 
@@ -47,9 +47,25 @@ The spec requires unsupported hooks to be refused. Refusing network policies and
 
 The JSON Schema does not accept a `harness` with only `x-ofsc` in it. A worker that only wants to set `x-ofsc.tools` repeats `type: claude-code`.
 
+### Automations
+
+The spec leaves the names of events and filters to the runtime. `ofsc` uses the ones Warp documents, so that a factory can move between runtimes.
+
+An automation runs when it targets a stage of the top-level blueprint, overrides nothing (such as `model` or `runner`), and has only triggers with the provider `github` and the event `pull_request_review_submitted` or `pull_request_commented`. If one trigger is something else, the whole automation does not run. One with `enabled: false` starts nothing and gives no warning or filter error.
+
+| Filter | How `ofsc` reads it |
+| --- | --- |
+| `labels` | Required. The pull request has at least one of them. |
+| `authors` | Required. The logins whose feedback counts. A bot's login ends in `[bot]`. |
+| `repos` | `owner/name`, spelled as in `repositories`. Without it, every repository of the factory counts. |
+
+A list is shorthand for `{ in: [...] }`. No other form is supported, `not_in` included.
+
+These mistakes are errors and not warnings, because the automation would still run, but not on what its author meant. An ignored filter starts work that the author excluded, and a repository that is not declared is never looked at. Without `authors`, anyone who can comment on a public repository could direct a worker that holds a write token. Without `labels`, no pull request could be kept from the factory or taken back from it.
+
 ### The hand-off to the runtime
 
-`factory.resolved.json`, with the `workers/<name>/skills/` folders it points to, is the only contract between the compiler and a runtime. It holds nothing specific to Docker or Compose, so another target can read the same file. It holds nothing specific to a harness either: skills stay `SKILL.md` folders and MCP servers keep the spec's shape, so a second harness needs a new adapter and no compiler change.
+`factory.resolved.json`, with the `workers/<name>/skills/` folders it points to, is the only contract between the compiler and a runtime. It holds nothing specific to Docker or Compose, so another target can read the same file. It holds nothing specific to a harness either: skills stay `SKILL.md` folders and MCP servers keep the spec's shape, so a second harness needs a new adapter and no compiler change. Automations are in it as declared, and it does not say how a runtime finds the events.
 
 `compose.target.json` holds what the runtime needs and the resolved model must not carry: the project, network and image names, and the address of the control service.
 
@@ -68,6 +84,7 @@ Transitions in a blueprint are conditions in natural language, so a model must j
 | `SandboxDriver` | The local Docker engine, through its socket | A container job or VM service |
 | `SecretProvider` | The control service's environment | Key Vault |
 | A run's files | One Docker volume per run | A persistent file share |
+| `PullRequestSource` | Asks GitHub at an interval | Could receive webhooks |
 
 These rules keep that possible:
 
@@ -89,8 +106,9 @@ A *scope* is the blueprint or one nested in it. Its *driver* is the run of the s
 - **Text for a run waits in its inbox** and goes at the front of its next turn, so it costs no model request of its own.
 - **A failed turn is retried once** in the same session, then the task fails. A set-up failure is not retried.
 - **A factory with no blueprint** runs as one stage, `task`, staffed by the foreman.
+- **A task can start at a stage** of the top-level blueprint instead of at its start. Only automations use this. No other stage needs to lead there.
 
-Reaching a limit blocks the task instead of failing it, except the last one, which is a set-up failure. Token cost is not a limit, because the harness's figure means nothing for a local model.
+Reaching a limit blocks the task instead of failing it, except the time for a sandbox to become ready, which is a set-up failure. The seconds between checks are an interval and stop nothing. Token cost is not a limit, because the harness's figure means nothing for a local model.
 
 | Limit | Default | Variable |
 | --- | --- | --- |
@@ -99,12 +117,53 @@ Reaching a limit blocks the task instead of failing it, except the last one, whi
 | Harness turns in one turn sent | 100 | `OFS_MAX_HARNESS_TURNS` |
 | Minutes for one turn | 30 | `OFS_TURN_TIMEOUT_MINUTES` |
 | Minutes for a sandbox to become ready | 15 | `OFS_READY_TIMEOUT_MINUTES` |
+| Feedback tasks for one pull request that start by themselves | 3 | `OFS_MAX_FEEDBACK_ROUNDS` |
+| Seconds between checks of GitHub, at least 15 | 60 | `OFS_GITHUB_POLL_SECONDS` |
+
+### Pull request feedback
+
+The control service compares the labelled pull requests with its tasks, and creates, updates, cancels and reports tasks until they agree. It asks GitHub instead of receiving webhooks, so the host needs no public address. A check starts an interval after the last one ended, so two never overlap.
+
+Two alternatives were rejected. One long task per pull request would stay open for weeks, and feedback arrives after the task has ended. A script outside the factory would put the trust rules outside it too, and the emitted folder would no longer be complete.
+
+**Items.** A pull request counts when it is open, has one of the labels and is not from a fork, because the factory cannot push to a fork. Its feedback is a list of items:
+
+| Item | What it is | Event |
+| --- | --- | --- |
+| `review-<id>` | The text of a submitted review | `pull_request_review_submitted` |
+| `thread-<id>` | The newest comment by a listed author in an unresolved inline thread. Their earlier comments and the factory's replies are its context. | `pull_request_review_submitted` |
+| `comment-<id>` | A comment in the pull request's conversation | `pull_request_commented` |
+
+An item's state is read from GitHub each time, so it survives the loss of the database:
+
+- **answered**: a factory reply answers it, or the token's account reacted to it with 👀;
+- **asked**: a factory reply asks a question about it, and nothing has answered it yet;
+- **unanswered**: neither.
+
+A person's reply in a thread is the newest comment there, so it is a new item with the question in its context. Drafts are left out: the token's account can see its own. A review with no text is left out too, because GitHub creates one for every reply in a thread. If any request fails, the whole read fails, so a task is never cancelled because a page was missing.
+
+**The marker.** The factory posts with the token of a person, who may also be the reviewer, so the author of a comment does not show who wrote it. Each comment of the factory therefore ends in a hidden line that names the factory and, for a reply, the item and whether it is an answer or a question. It counts only as the last line of a comment by the token's account, so nobody else can fake one, and quoting a reply does not hide a person's feedback.
+
+Workers reply with `ofs-reply`, a command in every runner image. It finds the right place, since GitHub takes a reply only to the first comment of a thread, and it adds the marker. It posts nothing if the item already has a reply of that kind, so a repeated turn does not reply twice. It is part of the runtime and not of a factory, because the control service must recognise what it writes. `ofs-reply ... nothing` reacts with 👀, or posts "Nothing to change." if the token may not react.
+
+**Tasks.** An item that no task has included yet starts a task. The task gets every item that is not answered, so comments that were held back and open questions come along.
+
+- **One unfinished task per pull request and automation.** A task that has not started is brought up to date with new items. Once it has started, they wait for the next one.
+- **Which items a task included is stored with the task.** Cancelling a task therefore does not start it again. Deleting it removes the record, so its unanswered items count as new.
+- **Closing the pull request or removing the label releases its tasks.** An unfinished one is cancelled, also while it runs. Released tasks no longer count: if the pull request comes back, its unanswered items are new and the rounds start again at one.
+- **Each task is a round.** Those after the limit are created as blocked, and each needs a `retry` to run. This ends a loop that no other rule catches, such as a worker that posts without the marker.
+
+**What the control service posts.** One comment each time a task becomes blocked, failed or interrupted. It gives the task's number and the commands to look at it and continue it, but not the reason: the pull request may be public, and the reason may quote a worker. When a task is done, the control service compares its items with the pull request once more and posts links to those without a reply. Without this, a reply that the model forgot would go unnoticed. A missed item does not start a task by itself, but the next one includes it. While a question is open nothing counts as missed, because the other items are held back on purpose.
+
+**This repository's factory** has three stages for this. Their prompts hold the rest of the behaviour, which another factory may choose differently. The engineer gives each item a verdict and pushes fixes to a temporary `feedback/` branch, so nothing unreviewed reaches the pull request. The reviewer checks every verdict, refusals included, because a weak model may refuse a correct comment. Only then does the engineer move the pull request's branch forward, never by force, and reply. A comment that only asks a question is answered without a code change. If one comment is unclear, only the question about it is posted and no code changes, because the comments may be related.
 
 ### Security
 
 - **A worker cannot answer its own gate.** The control API has no authentication, so it listens only on loopback inside its container (port 7878), and `./factory` reaches it with `docker compose exec`. Agents use another port (7879) with a token for each run. Postgres is on a network that sandboxes do not join.
 - **A sandbox gets only the secrets its worker lists**, plus `GITHUB_TOKEN` and the model settings. Their values are redacted from the event log, from failure messages and from a worker's answers, which may be passed to another worker. Values shorter than six characters are not, because they would match ordinary text.
 - **The sandbox is the boundary.** The harness runs without permission prompts, as a user that is not root, with open outbound access.
+- **Only listed authors reach a feedback prompt.** The control service enforces this, not a prompt. What anyone else wrote is only counted, and the pull request's title is left out because its author may be anyone. A label alone lets nobody in.
+- **What that does not cover.** A listed author can direct a worker, so their account is trusted fully, and so is a stranger's text that they quote. A worker has the token and open network access, so it could still read a stranger's comment by itself; the prompts only tell it not to. The code on the pull request's branch is not checked against `authors`.
 - **Nothing in a checkout configures the harness.** Declaring a repository does not grant it the right to change how workers run.
 
 ## The Claude Code harness
@@ -121,6 +180,11 @@ What was found by testing version 0.3.347:
 ## Known limits
 
 - Not yet exercised for real: MCP servers that take secrets, long sessions, compaction in a full-size window, a review that asks for changes, and a change to production code carried through to a pull request.
+- Answering feedback has not been proven yet, neither with a model nor on a real pull request. Whether a token with the permissions in the README may react and label is not proven either.
+- When an automation is removed, disabled or no longer covers a repository, its tasks there are neither cancelled nor reported.
+- A feedback task that waits at a gate is not reported on the pull request.
+- A shutdown waits for the GitHub request in progress, and for the rest of that read.
+- The temporary `feedback/` branch stays on GitHub if the pull request is closed or the task is cancelled.
 - Runner base images must be Debian or Ubuntu. Others fail when the image is built.
 - The factory clones from GitHub, so it cannot see work that has not been pushed.
 - In the agent's `package.json`, only the SDK and its direct peers have exact versions.

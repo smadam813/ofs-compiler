@@ -24,6 +24,7 @@
 
 - `factory/` is this repository's own factory, and `packages/compiler/test/dogfood.test.ts` asserts its exact workers, model, tools and stages. Update both.
 - The `@anthropic-ai/claude-agent-sdk` version is exact and repeated in `packages/agent/package.json`, `scripts/prepare-compiler.mjs` and `packages/compiler/test/bundles.test.ts`.
+- The marker in `packages/shared/src/feedback-marker.ts` is written by `ofs-reply` in the runner images and by the control service, which also reads it to tell answered feedback apart. After a change to it, rebuild the runner images too, and keep reading the old format: comments already on GitHub have it.
 - `schemas/` is vendored from a pinned upstream commit (`SOURCE.md`). `packages/compiler/schemas/` is a generated copy, so never edit it.
 - A feature the compiler starts to understand must also be used in `packages/compiler/test/fixtures/valid-full`.
 - When the golden snapshots in `packages/compiler/test/__snapshots__/valid-full/` change, regenerate them with `npx vitest run -u`, review the diff, and say why each file changed.

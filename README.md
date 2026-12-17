@@ -22,9 +22,9 @@ node packages/compiler/dist/cli.js build factory -o build/ofs-compiler
 
 `check` only validates. `build` also writes the output folder, which no longer needs the compiler or Node. Both take `--format json` and exit with 0 when there are no errors, 1 for errors in the factory, 2 for wrong usage and 3 for an internal failure.
 
-`factory/` works on `smadam813/ofs-compiler` with a specific local model. To try it on your own repository, change `repositories` and `workerDefaults.harness.model` in [`factory/factory.yaml`](factory/factory.yaml) first.
+`factory/` works on `smadam813/ofs-compiler` with a specific local model. To try it on your own repository, change `repositories` and `workerDefaults.harness.model` in [`factory/factory.yaml`](factory/factory.yaml) first, and `authors` in [`factory/automations/pr-feedback/automation.md`](factory/automations/pr-feedback/automation.md), which says [whose comments it acts on](#answer-pull-request-feedback).
 
-Some parts of the spec do not run yet. Automations, webhooks, scorers and benchmarks are validated and reported with a warning. A protection the runtime cannot enforce, such as hooks or a network policy, is a compile error. [Architecture](docs/architecture.md#what-runs-what-warns-what-is-refused) has the full list.
+Some parts of the spec do not run yet. Automations run only if they start from pull request feedback. Other automations, webhooks, scorers and benchmarks are validated and reported with a warning. A protection the runtime cannot enforce, such as hooks or a network policy, is a compile error. [Architecture](docs/architecture.md#what-runs-what-warns-what-is-refused) has the full list.
 
 ## Run it
 
@@ -61,6 +61,39 @@ Then start the factory and give it a task:
 
 `./factory help` lists the other commands. `./factory down` stops everything and keeps the database and the run volumes, so tasks are still there after the next `up`. Run `down` before you rebuild the folder and `up` after it; a rebuild keeps `.env`.
 
+## Answer pull request feedback
+
+The factory in `factory/` also answers review feedback on GitHub, without a command. It has not been tried on a real pull request yet.
+
+Once a minute it looks at the open pull requests with the label `factory`. It adds that label to the ones it opens. Add it to any other pull request in the repository to hand over its feedback, comments already there included. Pull requests from forks are left alone.
+
+It acts only on the authors listed in [`automation.md`](factory/automations/pr-feedback/automation.md). To trust another reviewer or a review bot, add the login to `authors` under both triggers (a bot's ends in `[bot]`), then build the folder again as under [Run it](#run-it).
+
+It checks each comment against the code first, then replies in the comment's thread, or in the conversation if it has none:
+
+| The comment | What happens |
+| --- | --- |
+| Is right | It is fixed on the pull request's branch, and the reply names the commit |
+| Is wrong, or asks for something not needed | The reply gives the reason, and nothing changes |
+| Only asks a question | The reply answers it, and nothing changes |
+| Is unclear | The reply asks a question. No code changes and the other comments wait until you answer it. |
+| Asks for nothing, such as "LGTM" | It gets a 👀 reaction |
+
+The replies come from the account that `GITHUB_TOKEN` belongs to. The factory never merges or resolves a thread. It also posts a comment when a task stops early or finishes without answering something. `./factory status <id>` then shows why, and `./factory retry <id>` continues a task that stopped.
+
+The first three tasks for a pull request start by themselves. Each later one waits for `./factory retry <id>`.
+
+To take a pull request back, remove the label. At the next check the factory cancels its task, also one that is running. What it has already pushed or posted stays.
+
+Two optional variables in `.env` change the defaults:
+
+| Name | Default | Value |
+| --- | --- | --- |
+| `OFS_MAX_FEEDBACK_ROUNDS` | 3 | Tasks for one pull request that start by themselves |
+| `OFS_GITHUB_POLL_SECONDS` | 60 | Seconds between checks of GitHub, at least 15 |
+
+If nothing happens, `docker compose logs control` in the built folder shows whether GitHub refused a request.
+
 ## Security
 
 This is meant for a machine and a repository you control.
@@ -68,6 +101,7 @@ This is meant for a machine and a repository you control.
 - The control service mounts the Docker socket, which gives it control of the host's Docker engine.
 - Workers run without permission prompts. The sandbox container is the boundary, and it has open outbound network access.
 - `GITHUB_TOKEN` is present in every sandbox, so keep its scope narrow.
+- An author listed in an automation can direct a worker by commenting on a labelled pull request. List only accounts you trust as much as your own.
 
 ## Development
 
