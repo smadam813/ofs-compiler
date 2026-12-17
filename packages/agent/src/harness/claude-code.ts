@@ -87,7 +87,8 @@ function eventsOf(message: Obj, redact: (text: string) => string): TurnEvent[] {
       events.push({ kind: "text", text: redact(block.text) });
     } else if (block.type === "tool_use" && typeof block.name === "string") {
       let input: string;
-      try { input = JSON.stringify(block.input) ?? ""; } catch { input = ""; }
+      // Each string is redacted before JSON escapes it: an escaped quote, backslash or newline would hide a secret value.
+      try { input = JSON.stringify(block.input, (_key, v: unknown) => (typeof v === "string" ? redact(v) : v)) ?? ""; } catch { input = ""; }
       events.push({ kind: "tool", text: redact(`${block.name} ${input}`).slice(0, TOOL_EVENT_LIMIT) });
     }
   }
@@ -106,6 +107,17 @@ function describeError(e: unknown): string {
 const noSessionId: HarnessResult = { ok: false, sessionId: null, kind: "error", message: "the harness reported success without a session id" };
 
 export function createClaudeCode(ctx: HarnessContext, queryFn: QueryFn = query): Harness {
+  const harness = rawClaudeCode(ctx, queryFn);
+  return {
+    async runTurn(turn, onEvent): Promise<HarnessResult> {
+      // Redacted here because the client cuts long texts before it sends them.
+      const r = await harness.runTurn(turn, onEvent);
+      return r.ok ? { ...r, text: ctx.redact(r.text) } : { ...r, message: ctx.redact(r.message) };
+    },
+  };
+}
+
+function rawClaudeCode(ctx: HarnessContext, queryFn: QueryFn): Harness {
   return {
     async runTurn(turn, onEvent): Promise<HarnessResult> {
       let sessionId: string | null = null;

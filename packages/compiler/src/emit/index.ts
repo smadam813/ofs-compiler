@@ -161,9 +161,10 @@ function writeFolder(f: ResolvedFactory, tree: RawTree, dir: string, runtimeDir:
 /**
  * Writes the Compose folder. Precondition: no compile errors and checkOutDir returned true.
  * Builds a sibling folder, copies the top-level `.env` of a previous build into it, then swaps it in.
+ * Returns the path of the previous build when it could not be deleted after the swap, otherwise null.
  * On an I/O error it throws, and `outDir` is as it was before the call; no temporary sibling is left.
  */
-export function emitCompose(f: ResolvedFactory, tree: RawTree, outDir: string, runtimeDir: string): void {
+export function emitCompose(f: ResolvedFactory, tree: RawTree, outDir: string, runtimeDir: string): string | null {
   const out = resolve(outDir);
   const fresh = `${out}.ofsc-new-${process.pid}`;
   const old = `${out}.ofsc-old-${process.pid}`;
@@ -182,7 +183,8 @@ export function emitCompose(f: ResolvedFactory, tree: RawTree, outDir: string, r
     renameSync(fresh, out);
     moved = false;
     // The swap is done; failing to delete the old copy must not turn a finished build into an error.
-    if (hadPrevious) { try { rmSync(old, { recursive: true, force: true }); } catch { /* best effort */ } }
+    if (hadPrevious) { try { rmSync(old, { recursive: true, force: true }); } catch { return old; } }
+    return null;
   } catch (e) {
     let restoreError: unknown = null;
     if (moved) {

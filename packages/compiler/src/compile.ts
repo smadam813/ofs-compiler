@@ -53,7 +53,8 @@ export function build(root: string, outDir: string, options: BuildOptions = {}):
   const c = runChecks(root);
   if (c.resolved !== null && !c.diags.hasErrors() && checkOutDir(root, outDir, c.diags) && !c.diags.hasErrors() && checkRuntimeDir(runtimeDir, c.diags)) {
     try {
-      emitCompose(c.resolved, c.tree, outDir, runtimeDir);
+      const left = emitCompose(c.resolved, c.tree, outDir, runtimeDir);
+      if (left !== null) c.diags.warn("OFS303", outDir, `The build succeeded, but the previous build could not be deleted and is still at ${left}; it may hold a copy of .env with its secrets, so delete it by hand.`);
     } catch (e) {
       c.diags.error("OFS302", outDir, `The output folder could not be written; a previous build is left as it was unless this says otherwise: ${e instanceof Error ? e.message : String(e)}`);
     }

@@ -4,16 +4,17 @@ import { dirname, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { FIXTURE_RUNTIME, listFiles, errorCodes, writeTree } from "./helpers.js";
 
-// Lets a test make chosen renameSync calls fail; every other call goes to the real function.
-const failing = vi.hoisted(() => ({ when: (_from: string, _to: string): boolean => false }));
+// Lets a test make chosen renameSync and rmSync calls fail; every other call goes to the real function.
+const failing = vi.hoisted(() => ({ when: (_from: string, _to: string): boolean => false, rm: (_path: string): boolean => false }));
 vi.mock("node:fs", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs")>();
-  return { ...real, renameSync: (from: string, to: string): void => { if (failing.when(String(from), String(to))) throw new Error("injected rename failure"); real.renameSync(from, to); } };
+  return { ...real, renameSync: (from: string, to: string): void => { if (failing.when(String(from), String(to))) throw new Error("injected rename failure"); real.renameSync(from, to); },
+    rmSync: (path: string, o?: Parameters<typeof real.rmSync>[1]): void => { if (failing.rm(String(path))) throw new Error("injected rm failure"); real.rmSync(path, o); } };
 });
 const { build } = await import("../src/compile.js");
 
 const dirs: string[] = [];
-afterEach(() => { failing.when = () => false; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { failing.when = () => false; failing.rm = () => false; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const tmp = (): string => { const d = mkdtempSync(join(tmpdir(), "o-")); dirs.push(d); return d; };
 const listing = (dir: string): Record<string, string> => Object.fromEntries(listFiles(dir).map((f) => [f, readFileSync(join(dir, f), "utf8")]));
 
@@ -44,4 +45,16 @@ test("when the restore also fails, the message names where the previous build is
   expect(readFileSync(join(dirname(out), old, ".env"), "utf8")).toBe("GITHUB_TOKEN=kept\n");
   expect(existsSync(join(dirname(out), old, "compose.yaml"))).toBe(true);
   expect(readdirSync(dirname(out)).filter((n) => n.includes(".ofsc-new-"))).toEqual([]);
+});
+
+test("when the old build cannot be deleted, the build succeeds and a warning names the folder that holds the old .env", () => {
+  const out = previousBuild();
+  failing.rm = (path) => path.includes(".ofsc-old-") && existsSync(path);
+  const r = build(writeTree({}), out, { runtimeDir: FIXTURE_RUNTIME });
+  expect(errorCodes(r.diagnostics)).toEqual([]);
+  const old = readdirSync(dirname(out)).find((n) => n.includes(".ofsc-old-"))!;
+  const warning = r.diagnostics.find((d) => d.code === "OFS303")!;
+  expect(warning.severity).toBe("warning");
+  expect(warning.message).toContain(join(dirname(out), old)); expect(warning.message).toContain(".env");
+  expect(readFileSync(join(out, ".env"), "utf8")).toBe("GITHUB_TOKEN=kept\n");
 });

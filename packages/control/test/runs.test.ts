@@ -514,6 +514,16 @@ describe("RunService", () => {
     expect(events.map((e) => e.type)).toEqual(["turn.started", "turn.finished"]);
   });
 
+  test("the final text is redacted before it is cut and returned", async () => {
+    const secret = "ghp_abcdef123456";
+    const { svc, store, channel } = setup({ env: { GITHUB_TOKEN: secret } });
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    channel.on("stage", "a", `the token is ${secret}`, "y".repeat(RESULT_TEXT_LIMIT - 8) + secret);
+    expect((await svc.ask(run, q(), live())).text).toBe("the token is ***");
+    expect((await svc.ask(run, q(), live())).text).not.toContain("ghp_");
+  });
+
   test("secret values are redacted in the event log and in the failure message", async () => {
     const { svc, store, channel } = setup({ env: { GITHUB_TOKEN: "ghp_abcdef123456" } });
     const t = await store.createTask("p");

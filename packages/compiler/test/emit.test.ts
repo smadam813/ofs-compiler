@@ -216,6 +216,9 @@ describe("runner image starts the agent", () => {
   test("the image clears the base entry point and starts the agent as the ofs user", () => {
     expect(d.trimEnd().split("\n").slice(-4)).toEqual(["WORKDIR /ofs", "USER ofs", "ENTRYPOINT []", 'CMD ["/opt/ofs-agent/node", "/opt/ofs-agent/agent.js"]']);
   });
+  test("the final stage runs the copied node binary, so a base with too old a C library fails the build", () => {
+    expect(d.indexOf("RUN /opt/ofs-agent/node --version")).toBeGreaterThan(d.indexOf("COPY --from=agent"));
+  });
   test("the final stage installs what the copied node binary links against", () => { expect(d).toMatch(/apt-get install[^\n]*\blibstdc\+\+6\b/); });
   test("the GitHub CLI download is checked against a pinned checksum", () => {
     for (const sum of Object.values(GITHUB_CLI_SHA256)) { expect(sum).toMatch(/^[0-9a-f]{64}$/); expect(d).toContain(sum); }

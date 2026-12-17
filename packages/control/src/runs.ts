@@ -67,6 +67,7 @@ export class RunService {
     await this.deps.store.updateRun(run.id, { inbox: [...current.inbox, text] });
   }
 
+  /** The returned text has the run's secret values redacted; a string inside `value` does not, so redact one before storing it. */
   async ask<T = undefined>(run: Run, q: Question<T>, signal: AbortSignal): Promise<{ text: string; value: T }> {
     const { store, driver, channel, limits, model } = this.deps;
     if (q.schema && !q.check) throw new Error(`question ${q.purpose}/${q.stage} has a schema but no check`);
@@ -155,7 +156,7 @@ export class RunService {
         if (acceptable) {
           await this.settleInbox(current.id, sent, outcome.sessionId);
           await finish({ ok: true });
-          return { text: capResult(outcome.text), value };
+          return { text: capResult(redact(outcome.text)), value };
         }
         // The session now holds the notes and the question, so the retry asks again without the notes.
         await this.settleInbox(current.id, sent, outcome.sessionId);

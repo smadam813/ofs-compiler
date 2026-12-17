@@ -30,6 +30,8 @@ RUN set -eu; \
   rm -rf "/tmp/$name" "/tmp/$name.tar.gz"
 
 COPY --from=agent /opt/ofs-agent /opt/ofs-agent
+# Fails the build, not every sandbox start, when the base image's C library is too old for this node.
+RUN /opt/ofs-agent/node --version
 
 RUN useradd --create-home ofs
 RUN mkdir -p /ofs/run && chown -R ofs /ofs

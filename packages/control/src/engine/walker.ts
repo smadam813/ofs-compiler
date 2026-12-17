@@ -138,7 +138,8 @@ async function awaiting(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
 
   const def = stageAt(model, cursor.scope, cursor.stage).gates[cursor.gate];
   if (!def) throw new Error(`stage ${cursor.stage} has no gate at index ${cursor.gate}`);
-  const { value } = await p.deps.runs.ask(await driverRun(p, cursor.scope), {
+  const driver = await driverRun(p, cursor.scope);
+  const { value } = await p.deps.runs.ask(driver, {
     purpose: "gate_answer", stage: cursor.stage, prompt: gateAnswerQuestion(def, gate.question, answer),
     schema: GATE_ANSWER_SCHEMA, check: asGateAnswer,
   }, p.signal);
@@ -149,7 +150,8 @@ async function awaiting(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
     await moveTo(p, { ...cursor, phase: "gates", gate: cursor.gate + 1 });
     return;
   }
-  await store.updateGate(gate.id, { judged: gate.answers.length, ...(value.followUp !== "" ? { question: value.followUp } : {}) });
+  const followUp = p.deps.runs.redactorFor(driver)(value.followUp);
+  await store.updateGate(gate.id, { judged: gate.answers.length, ...(followUp !== "" ? { question: followUp } : {}) });
   await wait(p);
 }
 

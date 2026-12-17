@@ -158,6 +158,24 @@ describe("stream", () => {
     expect(events[0]!.text.endsWith("***\"}")).toBe(true);
     expect(events[1]!.text).toBe("see ***");
   });
+  test("a secret that JSON escapes is redacted in a tool event", async () => {
+    const secret = 'pa"ss\\word\n1';
+    const c = ctx({ redact: redactor({ S: secret }, ["S"]) });
+    const { events } = await run([
+      init(),
+      msg({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: `echo ${secret}`, list: [secret] } }] } }),
+      ok(),
+    ], turn(), c);
+    expect(events[0]!.text).toBe('Bash {"command":"echo ***","list":["***"]}');
+  });
+  test("the final text and a failure's message are redacted, before the client cuts them", async () => {
+    const secret = "ghp_0123456789abcdefghij";
+    const c = ctx({ redact: redactor({ GITHUB_TOKEN: secret }, ["GITHUB_TOKEN"]) });
+    const good = await run([init(), msg({ type: "result", subtype: "success", result: `it is ${secret}` })], turn(), c);
+    expect(good.result).toMatchObject({ ok: true, text: "it is ***" });
+    const failed = await run([init(), msg({ type: "result", subtype: "success", is_error: true, result: `bad ${secret}` })], turn(), c);
+    expect(failed.result).toMatchObject({ ok: false, message: "bad ***" });
+  });
   test("an assistant message with no content array is skipped", async () => {
     const { events, result } = await run([init(), msg({ type: "assistant", message: {} }), ok()]);
     expect(events).toEqual([]);

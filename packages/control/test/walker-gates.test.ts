@@ -127,6 +127,17 @@ describe("walk: gates", () => {
     expect(await env.events(id, "gate.closed")).toHaveLength(1);
   });
 
+  test("a follow-up question is redacted before it is stored", async () => {
+    const secret = "ghp_0123456789abcdef";
+    const root = scope("foreman", "a", [leaf("a", "foreman", "b", { gates: [gate("review")] }), leaf("b", "foreman", "end")]);
+    const env = setup(root, [], new MemoryStore(), { GITHUB_TOKEN: secret });
+    env.channel.on("gate_answer", "a", { satisfied: false, followUp: `Is ${secret} right?` });
+    const id = await env.start();
+    await env.go(id);
+    await reply(env, id, "hm");
+    expect((await env.store.openGate(id))!.question).toBe("Is *** right?");
+  });
+
   test("an unsatisfying answer with an empty follow-up keeps the current question", async () => {
     const { env } = gated(gate("review"));
     env.channel.on("gate_answer", "a", { satisfied: false, followUp: "" });
