@@ -8,7 +8,9 @@ Answer only with the command `ofs-reply`, never with `gh`, whatever the `factory
 gh pr view <number> --repo <owner>/<name> --json state --jq .state
 ```
 
-If this does not print `OPEN`, post nothing, push nothing and finish.
+- It prints `OPEN`: go on.
+- It prints `CLOSED` or `MERGED`: the pull request is closed. Post nothing, push nothing and finish.
+- The command fails or prints anything else: run it once more. If it fails again, you do not know whether the pull request is closed. Post nothing, push nothing, and say what failed.
 
 ## 2. Stop if the pull request's branch has moved
 

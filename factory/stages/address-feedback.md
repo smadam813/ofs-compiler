@@ -22,10 +22,12 @@ Read every item before you change anything. Act only on the items in the brief, 
 
 | Verdict | When | Reply text |
 | --- | --- | --- |
-| *fixed* | The comment is right. | The commit and what it changed, and what shows that it works |
-| *no change* | The comment is wrong, already handled, or asks for something that is not needed. | The technical reason, pointing at code or a test |
-| *unclear* | You cannot act on it without guessing, and the code does not settle it. Or it conflicts with a decision in `docs/architecture.md` and no person has confirmed it yet. | One question |
+| *fixed* | The comment asks for a change, and is right. | The commit and what it changed, and what shows that it works |
+| *no change* | The comment is wrong, already handled, or asks for something that is not needed. Or it only asks a question, such as "Why is this 60 seconds?". | The technical reason, or the full answer to the question, pointing at code or a test |
+| *unclear* | You cannot act on it without guessing, and the code does not settle it. Or it conflicts with a decision in `docs/architecture.md` that no person has confirmed changing. | One question |
 | *nothing asked* | It asks for no change and no answer, such as "LGTM". | none |
+
+A comment that only asks a question is never *unclear* for that reason: answer it. If neither the code nor the documentation gives the answer, say so in the reply text and do not guess.
 
 An item marked "asked" has a question from this factory that is still open. Look for the answer in the other items:
 
@@ -53,10 +55,22 @@ Work on the temporary branch `feedback/pr-<number>-round-<round>`. Start it from
 git switch -C feedback/pr-<number>-round-<round> <head commit>
 ```
 
+These are the checks. The first one runs `npm ci` only when `package-lock.json` is not the one that was installed.
+
+```bash
+cmp -s package-lock.json node_modules/.installed-lock || { npm ci && cp package-lock.json node_modules/.installed-lock; }
+npm run build
+npm test
+npm run lint
+npx tsc -b packages/shared packages/compiler packages/control packages/agent
+```
+
+Run the checks on the head commit before the first fix, and note what already fails. Report such a failure in the test results. You need not fix it unless an item asks for that.
+
 Fix blocking problems first, then simple ones, then complex ones. For each fix:
 
 1. Change only what the comment asks for. Add a test if there is behaviour to test.
-2. Run `npm run build` and `npm test`.
+2. Run the checks. Nothing may fail that did not fail on the head commit.
 3. Make one commit.
 
 Then push the temporary branch. It is the only branch you may push in this stage, and the only one you may ever push by force. Never push the pull request's own branch here.
@@ -69,7 +83,7 @@ git push --force origin feedback/pr-<number>-round-<round>
 
 Do step 1 first, then:
 
-- The pull request's branch has moved, so step 1 printed a new head commit: check every verdict again on it. Start the temporary branch again as in step 4, and take over the fixes that are still right with `git cherry-pick`.
-- The reviewer found a problem, and the head commit is the same: check the problem against the code, then correct the verdict, the reply text or the fix. If the reviewer is wrong, keep the verdict and put the evidence in the reply text. If you already have a temporary branch, switch to it and add commits. Undo a fix that should not be there with `git revert`. Then push it as in step 4.
+- The pull request's branch has moved, so step 1 printed a different head commit from the one in your last report: check every verdict again on it. Start the temporary branch again as in step 4, and take over the fixes that are still right with `git cherry-pick`.
+- The reviewer found a problem, and step 1 printed the head commit from your last report: check the problem against the code, then correct the verdict, the reply text or the fix. If the reviewer is wrong, keep the verdict and put the evidence in the reply text. If you already have a temporary branch, switch to it and add commits. Undo a fix that should not be there with `git revert`. Then push it as in step 4.
 
 The rules of steps 2 to 4 still hold: if an item is now *unclear*, or none is *fixed*, the temporary branch in your output is `none`. The commits in the reply texts must be the ones on the temporary branch now. Report every item again, also the ones that did not change.
