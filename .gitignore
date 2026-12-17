@@ -5,3 +5,4 @@ build
 dist-runtime
 packages/compiler/schemas
 docs/superpowers/
+.superpowers/
