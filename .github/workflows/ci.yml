@@ -39,6 +39,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run lint
       # Before the tests: the bundle tests are skipped when the bundles are not built.
       - run: npm run build
       - run: npm test

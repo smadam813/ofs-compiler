@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in \"$CLAUDE_PROJECT_DIR\"/packages/*/src/*.ts) ;; *) exit 0 ;; esac; cd \"$CLAUDE_PROJECT_DIR\" && [ -x node_modules/.bin/tsc ] || exit 0; out=$(node_modules/.bin/tsc -b packages/shared packages/compiler packages/control packages/agent 2>&1) || { printf 'Typecheck failed:\\n%s\\n' \"$out\" | head -40 >&2; exit 2; }",
+            "timeout": 60,
+            "statusMessage": "Typechecking..."
+          }
+        ]
+      }
+    ]
+  }
+}

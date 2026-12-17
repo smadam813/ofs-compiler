@@ -8,13 +8,16 @@
   ],
   "scripts": {
     "build": "tsc -b packages/shared packages/compiler packages/control packages/agent && node scripts/prepare-compiler.mjs",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lint": "oxlint --type-aware"
   },
   "engines": {
     "node": ">=22"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "oxlint": "1.98.0",
+    "oxlint-tsgolint": "7.0.2009",
     "rolldown": "1.4.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

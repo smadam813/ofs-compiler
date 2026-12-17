@@ -24,7 +24,7 @@ node packages/compiler/dist/cli.js build factory -o build/ofs-compiler
 
 `factory/` works on `smadam813/ofs-compiler` with a specific local model. To try it on your own repository, change `repositories` and `workerDefaults.harness.model` in [`factory/factory.yaml`](factory/factory.yaml) first.
 
-Some parts of the spec do not run yet. Automations, webhooks, scorers and benchmarks are validated and reported with a warning. A protection the runtime cannot enforce, such as hooks or a network policy, is a compile error. The [design](docs/superpowers/specs/2026-12-14-ofsc-compose-compiler-design.md#7-run-it-warn-or-refuse) has the full list.
+Some parts of the spec do not run yet. Automations, webhooks, scorers and benchmarks are validated and reported with a warning. A protection the runtime cannot enforce, such as hooks or a network policy, is a compile error. [Architecture](docs/architecture.md#what-runs-what-warns-what-is-refused) has the full list.
 
 ## Run it
 
@@ -94,7 +94,7 @@ Build first: the tests of the runtime bundles are skipped without it. Other test
 | `OFS_TEST_COMPOSE=1` | Building and starting a small factory under Docker Compose |
 | `OFS_TEST_MODEL_URL` | The harness tests against a model server on the host and, with `OFS_TEST_COMPOSE=1`, whole tasks. `OFS_TEST_MODEL` sets the harness tests' model. |
 
-The [design](docs/superpowers/specs/2026-12-14-ofsc-compose-compiler-design.md) explains how it works and why. The [plans](docs/superpowers/plans/) record how it was built.
+[Architecture](docs/architecture.md) explains how it works and why.
 
 ## License
 
