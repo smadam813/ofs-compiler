@@ -32,6 +32,7 @@ RUN set -eu; \
 COPY --from=agent /opt/ofs-agent /opt/ofs-agent
 # Fails the build, not every sandbox start, when the base image's C library is too old for this node.
 RUN /opt/ofs-agent/node --version
+RUN printf '#!/bin/sh\nexec /opt/ofs-agent/node /opt/ofs-agent/reply.js "$@"\n' > /usr/local/bin/ofs-reply && chmod 0755 /usr/local/bin/ofs-reply
 
 RUN useradd --create-home ofs
 RUN mkdir -p /ofs/run && chown -R ofs /ofs

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { redactor } from "@ofsc/shared";
+import { FACTORY_NAME_VARIABLE, redactor } from "@ofsc/shared";
 import type { ComposeTarget, TurnEvent } from "@ofsc/shared";
 import type { AgentChannel, TurnOutcome, TurnPurpose } from "./agents/channel.js";
 import { EVENT_TEXT_LIMIT, RESULT_TEXT_LIMIT, SetupError, TURN_EVENT_LIMIT } from "./agents/channel.js";
@@ -204,6 +204,7 @@ export class RunService {
       { name: "GITHUB_TOKEN", value: secrets.get("GITHUB_TOKEN"), secret: true },
       { name: "OFS_CONTROL_URL", value: target.controlUrl, secret: false },
       { name: "OFS_RUN_TOKEN", value: run.token, secret: true },
+      { name: FACTORY_NAME_VARIABLE, value: model.factory.name, secret: false },
       { name: "OFS_MODEL_BASE_URL", value: secrets.get("OFS_MODEL_BASE_URL"), secret: false },
       { name: "OFS_MODEL_API_KEY", value: auth?.source === "secret" ? secrets.get(auth.secretName) : secrets.get("OFS_MODEL_API_KEY"), secret: true },
     ];

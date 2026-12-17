@@ -33,6 +33,12 @@ describe.skipIf(!existsSync(RUNTIME))("the runtime bundles", () => {
     expect(r.stderr).toContain("OFS_CONTROL_URL");
   });
 
+  test("ofs-reply with no arguments prints its usage and exits 2", () => {
+    const r = node("agent/reply.js", []);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("ofs-reply <owner>/<name>#<number> <item> answer");
+  });
+
   test("the agent bundle leaves the harness SDK outside and nothing else", () => {
     const text = readFileSync(join(RUNTIME, "agent/agent.js"), "utf8");
     expect(text).toContain('from "@anthropic-ai/claude-agent-sdk"');
@@ -52,6 +58,6 @@ describe.skipIf(!existsSync(RUNTIME))("the runtime bundles", () => {
     const packed = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json"], { cwd: COMPILER, encoding: "utf8" })) as unknown;
     const report = (Array.isArray(packed) ? packed[0] : Object.values(packed as object)[0]) as { files: { path: string }[] };
     const files = report.files.map((f) => f.path);
-    for (const f of ["dist/index.js", "dist/cli.js", "dist-runtime/control/main.js", "dist-runtime/agent/agent.js", "schemas/0.2.0/factory.schema.json"]) expect(files).toContain(f);
+    for (const f of ["dist/index.js", "dist/cli.js", "dist-runtime/control/main.js", "dist-runtime/agent/agent.js", "dist-runtime/agent/reply.js", "schemas/0.2.0/factory.schema.json"]) expect(files).toContain(f);
   });
 });

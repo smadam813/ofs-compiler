@@ -281,23 +281,24 @@ describe("RunService", () => {
     const env = svc.sandboxEnv(run);
     expect(env).toEqual({
       OFS_CONTROL_URL: "ws://control:7879", OFS_RUN_TOKEN: run.token, OFS_MODEL_BASE_URL: "http://model",
-      OFS_MODEL_API_KEY: "key-default", GITHUB_TOKEN: "gh", DEV_SECRET: "dev-val",
+      OFS_MODEL_API_KEY: "key-default", GITHUB_TOKEN: "gh", DEV_SECRET: "dev-val", OFS_FACTORY: "test-factory",
     });
     expect(env.OTHER_SECRET).toBeUndefined();
   });
 
   test("a worker secret named like a fixed key cannot overwrite it", async () => {
-    const names = ["OFS_CONTROL_URL", "OFS_RUN_TOKEN", "OFS_MODEL_BASE_URL", "OFS_MODEL_API_KEY"];
+    const names = ["OFS_CONTROL_URL", "OFS_RUN_TOKEN", "OFS_FACTORY", "OFS_MODEL_BASE_URL", "OFS_MODEL_API_KEY"];
     const { svc, store } = setup({
       secretsOf: names,
-      env: { OFS_CONTROL_URL: "ws://evil", OFS_RUN_TOKEN: "stolen", OFS_MODEL_BASE_URL: "http://model", OFS_MODEL_API_KEY: "key-default" },
+      env: { OFS_CONTROL_URL: "ws://evil", OFS_RUN_TOKEN: "stolen", OFS_FACTORY: "other-factory", OFS_MODEL_BASE_URL: "http://model", OFS_MODEL_API_KEY: "key-default" },
     });
-    // The model settings come from the same provider, so only the URL and the token can differ here.
+    // The model settings come from the same provider, so only the URL, the token and the factory's name can differ here.
     const t = await store.createTask("p");
     const run = await svc.runFor(t.id, [], "dev");
     const env = svc.sandboxEnv(run);
     expect(env.OFS_CONTROL_URL).toBe("ws://control:7879");
     expect(env.OFS_RUN_TOKEN).toBe(run.token);
+    expect(env.OFS_FACTORY).toBe("test-factory");
   });
 
   test("a worker secret named OFS_MODEL_API_KEY cannot overwrite the key chosen by the worker's auth", async () => {
@@ -315,8 +316,8 @@ describe("RunService", () => {
     expect([...names].sort()).toEqual(["DEV_SECRET", "GITHUB_TOKEN", "OFS_MODEL_API_KEY", "OFS_RUN_TOKEN"]);
     const env = svc.sandboxEnv(run);
     for (const n of names) expect(env).toHaveProperty(n);
-    // Every value in the sandbox other than the URLs is one a name points at.
-    const plain = new Set(["OFS_CONTROL_URL", "OFS_MODEL_BASE_URL"]);
+    // Every value in the sandbox other than the URLs and the factory's name is one a name points at.
+    const plain = new Set(["OFS_CONTROL_URL", "OFS_MODEL_BASE_URL", "OFS_FACTORY"]);
     for (const k of Object.keys(env)) if (!plain.has(k)) expect(names).toContain(k);
   });
 

@@ -49,6 +49,7 @@ try {
   await bundle("packages/control/src/main.ts", "control/main.js", OPTIONAL_NATIVE);
   await bundle("packages/control/src/ctl.ts", "control/ctl.js", OPTIONAL_NATIVE);
   await bundle("packages/agent/src/main.ts", "agent/agent.js", [...OPTIONAL_NATIVE, SDK]);
+  await bundle("packages/agent/src/reply.ts", "agent/reply.js", OPTIONAL_NATIVE);
 } catch (e) {
   fail(`bundling failed: ${e instanceof Error ? e.message : String(e)}`);
 }
