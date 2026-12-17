@@ -27,6 +27,12 @@ export interface ResolvedLeafStage extends StageCommon { kind: "leaf"; prompt: s
 export interface ResolvedScopeStage extends StageCommon { kind: "scope"; scope: ResolvedScope }
 export type ResolvedStage = ResolvedLeafStage | ResolvedScopeStage;
 export interface ResolvedScope { worker: string; start: ResolvedEdge[]; stages: Record<string, ResolvedStage> }
+export interface ResolvedTrigger { provider: string; event: string; filter: Record<string, unknown> }   // filter is {} when absent
+export interface ResolvedAutomation {
+  name: string; enabled: boolean; prompt: string; stage?: string; worker?: string;
+  overrides: string[];            // sorted names of the override keys it sets: model, harness, runner, secrets, mcpServers, requiredRepos
+  triggers: ResolvedTrigger[];
+}
 export interface ResolvedWarning { code: string; message: string; file?: string }
 export interface ResolvedFactory {
   resolvedModelVersion: 1; specVersion: "0.2.0";
@@ -36,6 +42,7 @@ export interface ResolvedFactory {
   workers: Record<string, ResolvedWorker>;
   runners: Record<string, ResolvedRunner>;       // every declared runner, plus DEFAULT_RUNNER when a worker needs it
   blueprint: ResolvedScope | null;
+  automations: Record<string, ResolvedAutomation>;
   secretNames: string[];                         // sorted union: top-level secrets, every worker's secrets, every harness secretName
   cloudProviders: unknown | null;
   declared: { automations: string[]; webhooks: string[]; scorers: string[]; benchmarks: string[]; integrations: string[] };

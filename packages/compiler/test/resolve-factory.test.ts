@@ -81,3 +81,15 @@ test("names like __proto__ are kept as own keys", () => {
   expect(Object.keys(f.runners).sort()).toEqual(["__proto__", "ofsc-default"]);
   expect(Object.getPrototypeOf(f.workers)).toBe(Object.prototype);
 });
+
+test("a resolved automation", () => {
+  const bp = "blueprint:\n  worker: foreman\n  start: { to: fix }\n  stages:\n    fix: { worker: foreman, prompt: p, to: end }\n";
+  const f = resolveFactory(tree({
+    "factory.yaml": MINIMAL["factory.yaml"]! + bp,
+    "automations/fb/automation.md": "---\nstage: fix\ntriggers:\n  - { provider: github, event: pull_request_commented, filter: { labels: [factory] } }\n  - { provider: github, event: push }\n---\nGo\n\n",
+    "automations/off/automation.md": "---\nenabled: false\nworker: foreman\nmodel: m\nsecrets: [S]\ntriggers:\n  - { provider: github, event: push }\n---\nX\n",
+  }));
+  expect(f.automations.fb).toEqual({ name: "fb", enabled: true, prompt: "Go", stage: "fix", overrides: [],
+    triggers: [{ provider: "github", event: "pull_request_commented", filter: { labels: ["factory"] } }, { provider: "github", event: "push", filter: {} }] });
+  expect(f.automations.off).toMatchObject({ enabled: false, worker: "foreman", overrides: ["model", "secrets"] });
+});

@@ -1,6 +1,7 @@
 import { checkoutDir } from "@ofsc/shared";
 import type { ResolvedFactory, ResolvedRunner } from "@ofsc/shared";
 import type { Diagnostics } from "../diagnostics.js";
+import { checkAutomations } from "./automation-check.js";
 import { slug } from "./names.js";
 
 /** Sorted, distinct runner names of all workers. */
@@ -94,8 +95,9 @@ export function checkComposeTarget(f: ResolvedFactory, diags: Diagnostics): void
   }
 
   const d = f.declared;
+  const automationsNotRun = checkAutomations(f, diags);
   const notRun: [string, string[], string, string][] = [
-    ["OFS250", d.automations, "Automations", "automations"],
+    ["OFS250", automationsNotRun, "Automations", "automations"],
     ["OFS251", d.webhooks, "Webhooks", "webhooks"],
     ["OFS252", d.scorers, "Scorers", "scorers"],
     ["OFS253", d.benchmarks, "Benchmarks", "benchmarks"],

@@ -14,7 +14,7 @@ export function factoryOf(blueprint: ResolvedScope | null, workers: string[] = [
     resolvedModelVersion: 1, specVersion: "0.2.0", name: "test-factory",
     repositories: [], foreman: "foreman", workers: all,
     runners: { r: { name: "r", os: "linux", image: "img", setupCommands: [], computerUse: false } },
-    blueprint, secretNames: [], cloudProviders: null,
+    blueprint, automations: {}, secretNames: [], cloudProviders: null,
     declared: { automations: [], webhooks: [], scorers: [], benchmarks: [], integrations: [] },
     warnings: [],
   };
