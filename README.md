@@ -63,7 +63,7 @@ Then start the factory and give it a task:
 
 ## Answer pull request feedback
 
-The factory in `factory/` also answers review feedback on GitHub, without a command. It has not been tried on a real pull request yet.
+The factory in `factory/` also answers review feedback on GitHub, without a command. It has been tried on one small pull request so far; [Known limits](docs/architecture.md#known-limits) says what worked and what is untested.
 
 Once a minute it looks at the open pull requests with the label `factory`. It adds that label to the ones it opens. Add it to any other pull request in the repository to hand over its feedback, comments already there included. Pull requests from forks are left alone.
 

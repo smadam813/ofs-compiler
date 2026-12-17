@@ -186,7 +186,10 @@ What was found by testing version 0.3.347:
 ## Known limits
 
 - Not yet exercised for real: MCP servers that take secrets, long sessions, compaction in a full-size window, a review that asks for changes, and a change to production code carried through to a pull request.
-- Answering feedback has not been proven yet, neither with a model nor on a real pull request. Whether a token with the permissions in the README may react and label is not proven either.
+- Answering feedback has been tried on one small pull request, with one author and the local model. This worked: fixing a comment, refusing a wrong one, asking about an unclear one while the others wait, reacting with 👀, stopping at the round limit, continuing with `retry`, and cancelling a task by removing the label while its first stage ran. The factory did not react to its own replies. A task took three to six minutes.
+- Not tried for feedback: several authors or a review bot, a pull request that changes while a task runs, cancelling while replies are posted, the reply "Nothing to change.", a reviewer that rejects a verdict, a stage that runs again after a failure, and whether the token may add the label to a new pull request.
+- A question uses up a round. Two questions and their answers can therefore reach the limit before anything is fixed, and the model may ask again about something that an answer already settled.
+- A worker follows its brief over its own stage's instructions when the two differ. Say what to do in a text that is passed on, not what to leave out: "none" as the reply text for a comment that asks for nothing became "post no reply", and the reaction was skipped too.
 - When an automation is removed, disabled or no longer covers a repository, its tasks there are neither cancelled nor reported.
 - A feedback task that waits at a gate is not reported on the pull request.
 - If a sandbox cannot be removed when a pull request is released, it is not tried again.
