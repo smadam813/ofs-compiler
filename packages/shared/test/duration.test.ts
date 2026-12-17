@@ -9,4 +9,5 @@ test.each([
   [59_999, "1m"],
   [119_999, "2m"],
   [65_000, "1m 5s"],
+  [3_600_000, "60m"],
 ])("%d ms is %s", (ms, text) => expect(formatDuration(ms)).toBe(text));
