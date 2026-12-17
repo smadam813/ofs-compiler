@@ -71,7 +71,7 @@
       "prompt": "You are the foreman. Move each task through the blueprint.\n",
       "harness": {
         "type": "claude-code",
-        "model": "qwen-local",
+        "model": "qwen-foreman",
         "auth": {
           "source": "environment"
         },
