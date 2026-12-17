@@ -95,3 +95,7 @@ Build first: the tests of the runtime bundles are skipped without it. Other test
 | `OFS_TEST_MODEL_URL` | The harness tests against a model server on the host and, with `OFS_TEST_COMPOSE=1`, whole tasks. `OFS_TEST_MODEL` sets the harness tests' model. |
 
 The [design](docs/superpowers/specs/2026-12-14-ofsc-compose-compiler-design.md) explains how it works and why. The [plans](docs/superpowers/plans/) record how it was built.
+
+## License
+
+[MIT](LICENSE). The schemas in `schemas/` come from the Open Factory Spec and are [MIT, copyright Warp](schemas/0.2.0/LICENSE).
