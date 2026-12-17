@@ -28,7 +28,7 @@ const listing = (...prs: { number: number; labels?: string[]; cross?: boolean }[
 });
 const author = (login: string, typename = "User") => ({ __typename: typename, login });
 const comment = (id: number, over: Record<string, unknown> = {}) => ({
-  fullDatabaseId: String(id), author: author("alice"), body: `text ${id}`, url: `https://x/${id}`, state: "SUBMITTED", reactionGroups: [], ...over,
+  fullDatabaseId: String(id), author: author("alice"), body: `text ${id}`, url: `https://x/${id}`, createdAt: "2026-01-02T03:04:05Z", state: "SUBMITTED", reactionGroups: [], ...over,
 });
 const header = (over: Record<string, unknown> = {}) => ({
   repository: { pullRequest: { title: "T", url: "https://x/pr", headRefName: "br", headRefOid: "abc", baseRefName: "main", state: "OPEN", isCrossRepository: false, labels: page([{ name: "factory" }]), ...over } },
@@ -130,7 +130,7 @@ describe("what is read", () => {
   test("ids and links come from the full database id and the url", async () => {
     const { source: s } = source({ comments: () => connection("comments", page([comment(12345678901)])) });
     const [pr] = await s.list("o/n", ["factory"]);
-    expect(pr!.comments[0]).toEqual({ id: 12345678901, author: "alice", body: "text 12345678901", url: "https://x/12345678901", seen: false });
+    expect(pr!.comments[0]).toEqual({ id: 12345678901, author: "alice", body: "text 12345678901", url: "https://x/12345678901", createdAt: "2026-01-02T03:04:05Z", seen: false });
   });
 });
 

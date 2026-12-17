@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { withMarker, type FeedbackAutomation, type FeedbackTrigger, type ReplyKind } from "@ofsc/shared";
 import { findItems } from "../src/feedback/items.js";
 import type { PrComment, PrThread, PullRequest } from "../src/feedback/source.js";
-import { by, pull } from "./fakes.js";
+import { at, by, pull } from "./fakes.js";
 
 const who = { factory: "f", viewer: "me" };
 const marked = (id: number, item: string, kind: ReplyKind, author = "me", factory = "f"): PrComment =>
@@ -21,12 +21,12 @@ const NOTHING = { items: [], leftOut: 0 };
 describe("which items there are", () => {
   test("a review with text is an item, one without is not", () => {
     expect(find({ reviews: [by("me", 1), by("me", 2, " \n")] })).toEqual({
-      items: [{ id: "review-1", state: "unanswered", author: "me", url: "https://x/1", path: null, line: null, body: "text 1", context: [] }], leftOut: 0,
+      items: [{ id: "review-1", state: "unanswered", author: "me", url: "https://x/1", path: null, line: null, createdAt: at(1), body: "text 1", context: [] }], leftOut: 0,
     });
   });
   test("a thread is named after its newest comment, with the earlier one as context", () => {
     expect(find({ threads: [thread(by("me", 1), by("me", 2))] }).items).toEqual([{
-      id: "thread-2", state: "unanswered", author: "me", url: "https://x/2", path: "src/a.ts", line: 3, body: "text 2",
+      id: "thread-2", state: "unanswered", author: "me", url: "https://x/2", path: "src/a.ts", line: 3, createdAt: at(2), body: "text 2",
       context: [{ author: "me", factory: false, text: "text 1" }],
     }]);
   });

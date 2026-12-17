@@ -81,6 +81,8 @@ It checks each comment against the code first, then replies in the comment's thr
 
 The replies come from the account that `GITHUB_TOKEN` belongs to. If you move the token to another account, earlier replies no longer count as answers, so the comments they answered are handled again, except in resolved threads. The factory never merges or resolves a thread.
 
+With new comments it also reads what it has already answered, so that it can ask before it undoes something you decided. It does not see resolved threads.
+
 It also posts a comment when a task stops early or finishes without answering something. After a stop, `./factory status <id>` shows why:
 
 - `./factory retry <id>` continues where the task stopped. It does not run a stage again that has finished.

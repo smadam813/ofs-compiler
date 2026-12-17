@@ -4,7 +4,7 @@ import type { PrComment, PrThread, PullRequest, PullRequestSource } from "./sour
 interface Connection<N> { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: N[] }
 interface Actor { __typename: string; login: string }
 interface RawComment {
-  fullDatabaseId: string | null; author: Actor | null; body: string; url: string; state?: string;   // a conversation comment has no state
+  fullDatabaseId: string | null; author: Actor | null; body: string; url: string; createdAt: string; state?: string;   // a conversation comment has no state
   reactionGroups: { content: string; viewerHasReacted: boolean }[] | null;
 }
 interface RawThread { id: string; isResolved: boolean; path: string; line: number | null; comments: Connection<RawComment> }
@@ -15,7 +15,7 @@ interface RawHeader {
 type Variables = Record<string, unknown>;
 
 const PAGE = 100;
-const COMMENT = `fullDatabaseId author { __typename login } body url reactionGroups { content viewerHasReacted }`;
+const COMMENT = `fullDatabaseId author { __typename login } body url createdAt reactionGroups { content viewerHasReacted }`;
 /** Reviews and review comments can be drafts; conversation comments cannot. */
 const DRAFTABLE = `${COMMENT} state`;
 const PAGE_INFO = `pageInfo { hasNextPage endCursor }`;
@@ -175,6 +175,6 @@ const submitted = (c: RawComment): boolean => c.state !== "PENDING";
 function toComment(c: RawComment): PrComment {
   const id = Number(c.fullDatabaseId);
   if (c.fullDatabaseId === null || !Number.isSafeInteger(id) || id <= 0) throw new GitHubError(200, `GitHub gave a comment the id ${String(c.fullDatabaseId)}`);
-  return { id, author: c.author === null ? null : accountLogin(c.author), body: c.body, url: c.url,
+  return { id, author: c.author === null ? null : accountLogin(c.author), body: c.body, url: c.url, createdAt: c.createdAt,
     seen: (c.reactionGroups ?? []).some((g) => g.content === "EYES" && g.viewerHasReacted) };
 }

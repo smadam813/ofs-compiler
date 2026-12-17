@@ -3,7 +3,7 @@ import type { PrComment, PrThread, PullRequest } from "./source.js";
 
 export interface FeedbackItem {
   id: string; state: "answered" | "asked" | "unanswered"; author: string; url: string;
-  path: string | null; line: number | null; body: string;
+  path: string | null; line: number | null; createdAt: string; body: string;
   context: { author: string; factory: boolean; text: string }[];   // oldest first, markers removed
 }
 
@@ -66,7 +66,7 @@ export function findItems(pr: PullRequest, a: FeedbackAutomation, who: Self): { 
     const kinds = repliesTo(id).map((r) => r.marker.kind);
     items.push({
       id, state: c.seen || kinds.includes("answer") ? "answered" : kinds.includes("question") ? "asked" : "unanswered",
-      author: c.author, url: c.url, path: thread?.path ?? null, line: thread?.line ?? null, body: c.body, context,
+      author: c.author, url: c.url, path: thread?.path ?? null, line: thread?.line ?? null, createdAt: c.createdAt, body: c.body, context,
     });
   };
   const addEach = (prefix: "review" | "comment", comments: PrComment[], authors: string[]): void => {
