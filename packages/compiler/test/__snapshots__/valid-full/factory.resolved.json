@@ -28,12 +28,14 @@
         "type": "claude-code",
         "model": "qwen-local",
         "auth": {
-          "source": "environment"
+          "source": "secret",
+          "secretName": "MODEL_KEY"
         },
         "extensions": {
           "contextTokens": 1048576,
           "autoCompactPercent": 40
-        }
+        },
+        "reasoningLevel": "high"
       },
       "runner": "linux-standard",
       "secrets": [],
@@ -44,7 +46,13 @@
       },
       "networkPolicy": null,
       "hooks": [],
-      "requiredRepos": [],
+      "requiredRepos": [
+        {
+          "owner": "acme",
+          "name": "storefront",
+          "codeForge": "github"
+        }
+      ],
       "skills": [
         {
           "name": "release-notes",
@@ -139,13 +147,15 @@
     "linux-standard": {
       "name": "linux-standard",
       "os": "linux",
+      "arch": "aarch64",
       "image": "node:22-bookworm",
       "vcpus": 2,
       "memoryGb": 4,
       "setupCommands": [
         "npm ci"
       ],
-      "computerUse": false
+      "computerUse": false,
+      "registryCredentialSecretName": "REGISTRY_SECRET"
     },
     "mac-builder": {
       "name": "mac-builder",
@@ -263,7 +273,8 @@
     }
   },
   "secretNames": [
-    "GITHUB_WEBHOOK_SECRET"
+    "GITHUB_WEBHOOK_SECRET",
+    "MODEL_KEY"
   ],
   "cloudProviders": null,
   "declared": {
@@ -308,6 +319,16 @@
       "code": "OFS254",
       "message": "Integrations are not connected by the Compose target: slack.",
       "file": "factory.yaml"
+    },
+    {
+      "code": "OFS255",
+      "message": "harness.reasoningLevel is ignored by the Compose target; set for worker(s): engineer.",
+      "file": "workers/engineer/worker.md"
+    },
+    {
+      "code": "OFS256",
+      "message": "registryCredentialSecretName is ignored by the Compose target; set on runner(s): linux-standard.",
+      "file": "runners/linux-standard.yaml"
     },
     {
       "code": "OFS257",

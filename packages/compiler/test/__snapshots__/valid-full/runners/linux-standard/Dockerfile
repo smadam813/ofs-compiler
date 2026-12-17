@@ -1,4 +1,4 @@
-FROM node:22-bookworm
+FROM --platform=linux/arm64 node:22-bookworm
 
 ARG GH_VERSION=2.62.0
 

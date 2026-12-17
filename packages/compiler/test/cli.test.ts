@@ -19,7 +19,7 @@ test("check: clean tree exits 0", () => expect(cli("check", writeTree({})).code)
 test("check: warnings alone exit 0", () => {
   const r = cli("check", FULL);
   expect(r.code).toBe(0);
-  expect(r.err).toContain("0 error(s), 6 warning(s)");
+  expect(r.err).toContain("0 error(s), 8 warning(s)");
 });
 test("check: errors exit 1 with one line each", () => {
   const r = cli("check", writeTree({ "workers/dev/worker.md": "---\nrunner: ghost\n---\n" }));

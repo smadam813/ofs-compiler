@@ -6,5 +6,7 @@ instanceShape:
   memoryGb: 4
 platform:
   os: linux
+  arch: aarch64
   linux:
     dockerImage: node:22-bookworm
+    registryCredentialSecretName: REGISTRY_SECRET
