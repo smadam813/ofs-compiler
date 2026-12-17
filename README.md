@@ -77,11 +77,17 @@ It checks each comment against the code first, then replies in the comment's thr
 | Is wrong, or asks for something not needed | The reply gives the reason, and nothing changes |
 | Only asks a question | The reply answers it, and nothing changes |
 | Is unclear | The reply asks a question. No code changes and the other comments wait until you answer it. |
-| Asks for nothing, such as "LGTM" | It gets a 👀 reaction |
+| Asks for nothing, such as "LGTM" | It gets a 👀 reaction, or the reply "Nothing to change." if the token may not react |
 
-The replies come from the account that `GITHUB_TOKEN` belongs to. The factory never merges or resolves a thread. It also posts a comment when a task stops early or finishes without answering something. `./factory status <id>` then shows why, and `./factory retry <id>` continues a task that stopped.
+The replies come from the account that `GITHUB_TOKEN` belongs to. If you move the token to another account, earlier replies no longer count as answers, so the comments they answered are handled again, except in resolved threads. The factory never merges or resolves a thread.
 
-The first three tasks for a pull request start by themselves. Each later one waits for `./factory retry <id>`.
+It also posts a comment when a task stops early or finishes without answering something. After a stop, `./factory status <id>` shows why:
+
+- `./factory retry <id>` continues where the task stopped. It does not run a stage again that has finished.
+- `./factory route <id> <stage>` runs a stage again, for example `answer_feedback` if the replies are missing.
+- If the reason is a limit on visits, the stage does not run again until the limit is higher. Set the variable that the reason names in `.env`, run `./factory up`, then `retry`.
+
+The first three tasks for a pull request start by themselves. Each later one waits for `./factory retry <id>`, and is dropped if nothing is left to answer before that.
 
 To take a pull request back, remove the label. At the next check the factory cancels its task, also one that is running. What it has already pushed or posted stays.
 
