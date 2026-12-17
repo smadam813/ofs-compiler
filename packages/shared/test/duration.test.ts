@@ -4,6 +4,7 @@ import { formatDuration } from "../src/duration.js";
 test.each([
   [0, "0s"],
   [-5000, "0s"],
+  [500, "1s"],
   [5000, "5s"],
   [60_000, "1m"],
   [59_999, "1m"],
