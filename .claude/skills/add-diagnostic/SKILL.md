@@ -8,7 +8,7 @@ description: Add a new OFSnnn diagnostic (error or warning) to the ofsc compiler
 2. **Take the number after the highest one in its group.** Do not fill a gap: it may be a dropped code. List the codes in use:
 
    ```bash
-   grep -rhoE 'OFS[0-9]{3}' packages/compiler/src docs/superpowers | sort -u
+   grep -rhoE 'OFS[0-9]{3}' packages/compiler/src | sort -u
    ```
 
    | Range | Meaning | Where it is raised |
@@ -29,7 +29,7 @@ description: Add a new OFSnnn diagnostic (error or warning) to the ofsc compiler
 
 5. **Test it** in the test file for that stage (`validate-*.test.ts`, `target-compose.test.ts`, `emit*.test.ts`), usually as a new row in its table built with `writeTree`. Cover a factory that triggers the code and a similar one that does not.
 
-6. **Check the factories that must stay clean.** `factory/` must give no errors or warnings. `valid-full` must give no errors, and `compile.test.ts` lists the exact warnings it gives (`cli.test.ts` checks their number). A new 25x warning for a feature belongs in that fixture and those tests.
+6. **Check the factories that must stay clean.** `factory/` must give no errors or warnings. `valid-full` must give no errors, and `compile.test.ts` lists the exact warnings it gives (`cli.test.ts` checks their number). A new 25x warning for a feature belongs in that fixture and those tests. If a 2xx code changes what runs, warns or is refused, update that table in `docs/architecture.md`.
 
    ```bash
    npm run build && npm test && node packages/compiler/dist/cli.js check factory

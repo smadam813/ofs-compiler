@@ -97,7 +97,7 @@ describe("options", () => {
 });
 
 describe("env", () => {
-  test("starts from the base env and adds every variable in the design's table", () => {
+  test("starts from the base env and adds every variable the harness needs", () => {
     const e = claudeCodeEnv(ctx());
     expect(e).toMatchObject({
       FOO: "bar", ANTHROPIC_BASE_URL: "http://m:8000", ANTHROPIC_API_KEY: "k", ANTHROPIC_MODEL: "m-1",

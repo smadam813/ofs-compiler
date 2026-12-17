@@ -33,4 +33,4 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Working in this repository
 
 - Work on a branch and commit at the end of each task. Push or open a pull request only when asked. Only the owner merges.
-- `docs/superpowers/` records how the project was built. The design there explains why things are as they are, but new work does not need a plan in it.
+- Read `docs/architecture.md` before changing how the compiler or the runtime behaves. It holds the decisions and their reasons. Update it when one changes.
