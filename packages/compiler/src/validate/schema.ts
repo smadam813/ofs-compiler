@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as Ajv2020Module from "ajv/dist/2020.js";
 import type { ErrorObject, ValidateFunction } from "ajv";
@@ -15,7 +15,9 @@ type Ajv2020Ctor = new (opts: { allErrors: boolean; strict: boolean }) => Ajv202
 const mod = Ajv2020Module as unknown as { default?: unknown };
 const Ajv2020: Ajv2020Ctor = (typeof mod.default === "function" ? mod.default : (mod.default as { default: unknown }).default) as Ajv2020Ctor;
 
-const SCHEMA_DIR = new URL("../../../../schemas/0.2.0/", import.meta.url);
+// The repository's own schemas when run from a checkout; the copy shipped in the package otherwise.
+const REPO_SCHEMAS = new URL("../../../../schemas/0.2.0/", import.meta.url);
+const SCHEMA_DIR = existsSync(fileURLToPath(REPO_SCHEMAS)) ? REPO_SCHEMAS : new URL("../../schemas/0.2.0/", import.meta.url);
 
 type Kind = "factory" | "worker" | "automation" | "scorer" | "runner" | "webhook" | "benchmark-suite" | "benchmark-task";
 

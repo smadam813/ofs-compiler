@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { RESULT_TEXT_LIMIT, SetupError, TURN_EVENT_LIMIT } from "../src/agents/channel.js";
-import { MemorySandboxDriver } from "../src/sandbox/driver.js";
+import { MemorySandboxDriver, SandboxError } from "../src/sandbox/driver.js";
+import { DockerError } from "../src/sandbox/docker.js";
 import { toModel } from "../src/model.js";
 import { EnvSecretProvider } from "../src/secrets.js";
 import { MemoryStore } from "../src/store/memory.js";
@@ -465,5 +466,73 @@ describe("RunService", () => {
     const run = await svc.runFor(t.id, [], "dev");
     store.appendEvent = async () => { throw new Error("log down"); };
     await expect(svc.ask(run, q(), live())).rejects.toThrow("log down");
+  });
+
+  test("a driver error ends the turn in the log and fails the task with its message", async () => {
+    const { svc, store, driver } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    driver.ensure = async () => { throw new DockerError("docker: could not create container: no such image", 404); };
+    const err = await svc.ask(run, q(), live()).catch((e) => e);
+    expect(err).toBeInstanceOf(TurnFailed);
+    expect(err.message).toContain("could not start the sandbox: docker: could not create container: no such image");
+    const events = await store.listEvents(t.id, 0);
+    expect(events.map((e) => e.type)).toEqual(["turn.started", "turn.finished"]);
+    expect(events.at(-1)!.data).toMatchObject({ ok: false, kind: "error" });
+  });
+
+  test("a SandboxError from any driver fails the turn as a sandbox that could not start", async () => {
+    const { svc, store, driver } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    driver.ensure = async () => { throw new SandboxError("no capacity left"); };
+    const err = await svc.ask(run, q(), live()).catch((e) => e);
+    expect(err).toBeInstanceOf(TurnFailed);
+    expect(err.message).toContain("could not start the sandbox: no capacity left");
+    expect((await store.listEvents(t.id, 0)).at(-1)!.data).toMatchObject({ ok: false, kind: "error", message: "could not start the sandbox: no capacity left" });
+  });
+
+  test("any other error before the turn is rethrown with secret values redacted", async () => {
+    const { svc, store, driver } = setup({ env: { GITHUB_TOKEN: "ghp_abcdef123456" } });
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    driver.ensure = async () => { throw new Error("unexpected: ghp_abcdef123456"); };
+    const err = await svc.ask(run, q(), live()).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(TurnFailed);
+    expect(err.message).toBe("unexpected: ***");
+    expect(JSON.stringify(await store.listEvents(t.id, 0))).not.toContain("ghp_abcdef123456");
+  });
+
+  test("a worker with no known runner also gets turn.finished", async () => {
+    const { svc, store } = setup();
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "nobody");
+    const err = await svc.ask(run, q(), live()).catch((e) => e);
+    expect(err).toBeInstanceOf(TurnFailed);
+    const events = await store.listEvents(t.id, 0);
+    expect(events.map((e) => e.type)).toEqual(["turn.started", "turn.finished"]);
+  });
+
+  test("the final text is redacted before it is cut and returned", async () => {
+    const secret = "ghp_abcdef123456";
+    const { svc, store, channel } = setup({ env: { GITHUB_TOKEN: secret } });
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    channel.on("stage", "a", `the token is ${secret}`, "y".repeat(RESULT_TEXT_LIMIT - 8) + secret);
+    expect((await svc.ask(run, q(), live())).text).toBe("the token is ***");
+    expect((await svc.ask(run, q(), live())).text).not.toContain("ghp_");
+  });
+
+  test("secret values are redacted in the event log and in the failure message", async () => {
+    const { svc, store, channel } = setup({ env: { GITHUB_TOKEN: "ghp_abcdef123456" } });
+    const t = await store.createTask("p");
+    const run = await svc.runFor(t.id, [], "dev");
+    channel.on("stage", "a", "token ghp_abcdef123456",
+      { fail: "error", message: "auth failed for ghp_abcdef123456" }, { fail: "error", message: "auth failed for ghp_abcdef123456" });
+    await svc.ask(run, q(), live());
+    const err = await svc.ask(run, q(), live()).catch((e) => e);
+    expect(err.message).toContain("auth failed for ***");
+    expect(JSON.stringify(await store.listEvents(t.id, 0))).not.toContain("ghp_abcdef123456");
   });
 });

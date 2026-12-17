@@ -141,6 +141,16 @@ export function storeContract(name: string, make: () => Promise<Store>): void {
       expect(w).toMatchObject({ brief: "b", output: "o", edge: "end", n: 1, stage: "pick" });
     });
 
+    test("a gate starts unannounced and the flag can be set", async () => {
+      const s = await fresh();
+      const t = await s.createTask("p");
+      const v = await s.createVisit(t.id, "", "pick");
+      const g = await s.createGate({ taskId: t.id, visitId: v.id, stage: "pick", name: "approve", question: "ok?", context: "ctx" });
+      expect(g.announced).toBe(false);
+      expect((await s.updateGate(g.id, { announced: true })).announced).toBe(true);
+      expect((await s.openGate(t.id))!.announced).toBe(true);
+    });
+
     test("openGate returns the task's open gate, and null after it is closed", async () => {
       const s = await fresh();
       const t = await s.createTask("p");

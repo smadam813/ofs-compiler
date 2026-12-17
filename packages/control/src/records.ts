@@ -61,6 +61,8 @@ export interface Gate {
   answers: string[];
   /** How many of `answers` the driver has judged. */
   judged: number;
+  /** Whether `gate.opened` was recorded for this gate. */
+  announced: boolean;
   status: "open" | "closed";
 }
 

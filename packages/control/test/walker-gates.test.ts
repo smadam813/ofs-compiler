@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { ResolvedGate } from "@ofsc/shared";
 import { gateAnswerQuestion, gateWhenQuestion, GATE_ANSWER_SCHEMA, GATE_WHEN_SCHEMA } from "../src/prompts.js";
 import { sandboxName } from "../src/sandbox/driver.js";
@@ -127,6 +127,17 @@ describe("walk: gates", () => {
     expect(await env.events(id, "gate.closed")).toHaveLength(1);
   });
 
+  test("a follow-up question is redacted before it is stored", async () => {
+    const secret = "ghp_0123456789abcdef";
+    const root = scope("foreman", "a", [leaf("a", "foreman", "b", { gates: [gate("review")] }), leaf("b", "foreman", "end")]);
+    const env = setup(root, [], new MemoryStore(), { GITHUB_TOKEN: secret });
+    env.channel.on("gate_answer", "a", { satisfied: false, followUp: `Is ${secret} right?` });
+    const id = await env.start();
+    await env.go(id);
+    await reply(env, id, "hm");
+    expect((await env.store.openGate(id))!.question).toBe("Is *** right?");
+  });
+
   test("an unsatisfying answer with an empty follow-up keeps the current question", async () => {
     const { env } = gated(gate("review"));
     env.channel.on("gate_answer", "a", { satisfied: false, followUp: "" });
@@ -226,5 +237,31 @@ describe("walk: gates", () => {
     expect(task.status).toBe("done");
     expect(env.channel.calls.filter((c) => c.purpose === "gate_answer")).toHaveLength(1);
     expect(await env.events(id, "gate.closed")).toHaveLength(1);
+  });
+
+  test("opening a gate does not read the event log", async () => {
+    const { env } = gated(gate("review"));
+    const spy = vi.spyOn(env.store, "listEvents");
+    const id = await env.start();
+    expect((await env.go(id)).status).toBe("waiting");
+    expect(spy).not.toHaveBeenCalled();
+    expect((await env.store.openGate(id))!.announced).toBe(true);
+  });
+
+  test("a pass repeated after an interruption announces the gate once", async () => {
+    class FlakyStore extends MemoryStore {
+      armed = true;
+      override async updateTask(id: number, patch: Parameters<MemoryStore["updateTask"]>[1]) {
+        if (this.armed && patch.cursor?.phase === "awaiting") { this.armed = false; throw new Error("cursor write lost"); }
+        return super.updateTask(id, patch);
+      }
+    }
+    const store = new FlakyStore();
+    const root = scope("foreman", "a", [leaf("a", "foreman", "b", { gates: [gate("review")] }), leaf("b", "foreman", "end")]);
+    const env = setup(root, [], store);
+    const id = await env.start();
+    await expect(env.go(id)).rejects.toThrow("cursor write lost");
+    expect((await env.go(id)).status).toBe("waiting");
+    expect(await env.events(id, "gate.opened")).toHaveLength(1);
   });
 });

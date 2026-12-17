@@ -135,6 +135,22 @@ describe("walk", () => {
     expect((await env.store.listVisits(id))[0]!.edge).toBeNull();
   });
 
+  test("a transition reason is redacted in the event log and in the task's status", async () => {
+    const secret = "ghp_0123456789abcdef";
+    const env = setup(scope("foreman", "a", [
+      leaf("a", "foreman", [{ stage: "b", when: "c1" }, { stage: "end", when: "c2" }]),
+      leaf("b", "foreman", [{ stage: "end", when: "done" }]),
+    ]), [], new MemoryStore(), { GITHUB_TOKEN: secret });
+    env.channel.on("transition", "a", { target: "b", reason: `used ${secret}` });
+    env.channel.on("transition", "b", { target: "none", reason: `stuck on ${secret}` });
+    const id = await env.start();
+    const task = await env.go(id);
+    expect((await env.events(id, "transition")).at(-1)).toEqual({ scope: "", from: "a", to: "b", reason: "used ***" });
+    expect(task.status).toBe("blocked");
+    expect(task.reason).toContain("stuck on ***");
+    expect(JSON.stringify(await env.store.listEvents(id, 0))).not.toContain(secret);
+  });
+
   test("a target that is not a declared edge is re-asked once, then the task is failed", async () => {
     const env = setup(scope("foreman", "a", [
       leaf("a", "foreman", [{ stage: "x", when: "c1" }, { stage: "end", when: "c2" }]),

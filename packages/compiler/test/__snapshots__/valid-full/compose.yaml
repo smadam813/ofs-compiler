@@ -30,6 +30,14 @@ services:
       - ./factory.resolved.json:/ofs/factory.resolved.json:ro
       - ./workers:/ofs/workers:ro
       - ./compose.target.json:/ofs/compose.target.json:ro
+    healthcheck:
+      test:
+        - CMD
+        - ofs-ctl
+        - status
+      interval: 2s
+      timeout: 5s
+      retries: 30
     depends_on:
       postgres:
         condition: service_healthy
@@ -40,6 +48,8 @@ services:
   runner-linux-standard:
     build:
       context: ./runners/linux-standard
+      additional_contexts:
+        runtime: ./runtime
     image: ofs-acme-engineering-runner-linux-standard
     profiles:
       - runners

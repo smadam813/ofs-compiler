@@ -1,5 +1,13 @@
 import type { ResolvedRunner } from "@ofsc/shared";
 
+/** A driver could not create, start, stop or remove a sandbox or its volume. */
+export class SandboxError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SandboxError";
+  }
+}
+
 export interface SandboxSpec {
   name: string;
   /**

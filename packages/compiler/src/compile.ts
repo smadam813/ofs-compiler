@@ -1,6 +1,7 @@
 import type { ResolvedFactory } from "@ofsc/shared";
 import { Diagnostics, type Diagnostic } from "./diagnostics.js";
 import { checkOutDir, emitCompose } from "./emit/index.js";
+import { checkRuntimeDir, defaultRuntimeDir } from "./emit/runtime.js";
 import { loadFactoryTree, type RawTree } from "./load/tree.js";
 import { resolveFactory } from "./resolve/index.js";
 import { checkComposeTarget } from "./target/compose-check.js";
@@ -44,11 +45,19 @@ export function check(root: string): CompileResult {
   return { diagnostics, resolved };
 }
 
-/** Runs `check`, then writes the Compose folder to `outDir` only when there are no errors. */
-export function build(root: string, outDir: string): CompileResult {
+export interface BuildOptions { runtimeDir?: string }
+
+/** Runs `check`, then writes the Compose folder to `outDir` only when there are no errors. `runtimeDir` is where the bundles are; the default is the compiler package's own. */
+export function build(root: string, outDir: string, options: BuildOptions = {}): CompileResult {
+  const runtimeDir = options.runtimeDir ?? defaultRuntimeDir();
   const c = runChecks(root);
-  if (c.resolved !== null && !c.diags.hasErrors() && checkOutDir(root, outDir, c.diags) && !c.diags.hasErrors()) {
-    emitCompose(c.resolved, c.tree, outDir);
+  if (c.resolved !== null && !c.diags.hasErrors() && checkOutDir(root, outDir, c.diags) && !c.diags.hasErrors() && checkRuntimeDir(runtimeDir, c.diags)) {
+    try {
+      const left = emitCompose(c.resolved, c.tree, outDir, runtimeDir);
+      if (left !== null) c.diags.warn("OFS303", outDir, `The build succeeded, but the previous build could not be deleted and is still at ${left}; it may hold a copy of .env with its secrets, so delete it by hand.`);
+    } catch (e) {
+      c.diags.error("OFS302", outDir, `The output folder could not be written; a previous build is left as it was unless this says otherwise: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
   return { diagnostics: c.diagnostics, resolved: c.resolved };
 }

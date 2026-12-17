@@ -6,7 +6,7 @@ import type { AgentMessage, InitMessage, SetupStep, TurnEvent, TurnMessage } fro
 import { createHarness } from "./harness/harness.js";
 import type { Harness, HarnessContext, HarnessResult } from "./harness/harness.js";
 import {
-  SetupFailure, cloneRepositories, gitEnv, harnessCwd, installSkills, pathsFor, runSetupCommands,
+  SetupFailure, cloneRepositories, gitEnv, harnessCwd, installSkills, pathsFor, redactor, runSetupCommands,
 } from "./setup.js";
 
 export interface AgentClientOptions {
@@ -22,6 +22,7 @@ export interface AgentClientOptions {
 /** Close codes after which reconnecting is pointless: replaced by a newer connection, or protocol refused. */
 const FATAL_CLOSE_CODES = new Set([4000, 4001]);
 
+/** The harness has already redacted the event's text (HarnessContext.redact), so this cut cannot split a secret value. */
 const clipEvent = (e: TurnEvent): TurnEvent => (e.text.length <= EVENT_TEXT_LIMIT ? e : { ...e, text: e.text.slice(0, EVENT_TEXT_LIMIT) });
 
 /** The first `keep` characters of text, the last of them replaced by a note that gives the full length. */
@@ -231,9 +232,11 @@ export function prepareFromEnv(
     await d.cloneRepositories(init.repositories, paths, startEnv, init.secretNames);
     const baseEnv = await d.runSetupCommands(init.setupCommands, paths, startEnv, init.secretNames);
     const pluginDir = d.installSkills(init.skills, paths);
+    const defined: Record<string, string> = {};
+    for (const [k, v] of Object.entries(env)) if (v !== undefined) defined[k] = v;
     return d.createHarness({
       config: init.harness, cwd: harnessCwd(init.repositories, paths), configDir: paths.configDir,
-      pluginDir, baseEnv, modelBaseUrl, modelApiKey,
+      pluginDir, baseEnv, modelBaseUrl, modelApiKey, redact: redactor(defined, init.secretNames),
     });
   };
 }

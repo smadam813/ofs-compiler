@@ -351,6 +351,21 @@ describe("prepareFromEnv", () => {
     expect(seen).toEqual([["A_SECRET", "OFS_RUN_TOKEN"], ["A_SECRET", "OFS_RUN_TOKEN"]]);
   });
 
+  test("the harness gets a redactor for the secret names from init", async () => {
+    let redact: ((text: string) => string) | undefined;
+    const prepare = prepareFromEnv(
+      { OFS_MODEL_BASE_URL: "http://m", OFS_MODEL_API_KEY: "k", A_SECRET: "secret-value-1", PLAIN: "plain-value-1" },
+      {
+        cloneRepositories: async () => {},
+        runSetupCommands: async (_c, _p, env) => env,
+        installSkills: () => null,
+        createHarness: (ctx) => { redact = ctx.redact; return new FakeHarness(); },
+      },
+    );
+    await prepare({ ...initMsg, secretNames: ["A_SECRET"] });
+    expect(redact!("a secret-value-1 and plain-value-1")).toBe("a *** and plain-value-1");
+  });
+
   test("the run token and control URL are not in the harness's base environment", async () => {
     let seen: Record<string, string> | undefined;
     let setupEnv: Record<string, string> | undefined;

@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { RUN_MOUNT } from "@ofsc/shared";
+import { checkoutDir, MIN_REDACTED_LENGTH, redactor, RUN_MOUNT } from "@ofsc/shared";
 import type { RepoRef, SetupStep, SkillBundle } from "@ofsc/shared";
 
 export class SetupFailure extends Error {
@@ -43,20 +43,7 @@ export function gitEnv(worker: string, token: string | undefined): Record<string
   return env;
 }
 
-export function checkoutDir(repo: RepoRef, all: RepoRef[]): string {
-  const shared = all.filter((r) => r.name === repo.name).length > 1;
-  return shared ? `${repo.owner}-${repo.name}` : repo.name;
-}
-
-/** Values shorter than this are not redacted: they would match ordinary text. */
-export const MIN_REDACTED_LENGTH = 6;
-
-/** Replaces the value of each named variable of env, when it has MIN_REDACTED_LENGTH characters or more, with ***. */
-export function redactor(env: Record<string, string>, names: string[]): (text: string) => string {
-  const values = [...new Set(names.map((n) => env[n]).filter((v): v is string => v !== undefined && v.length >= MIN_REDACTED_LENGTH))]
-    .sort((a, b) => b.length - a.length);   // longest first, so a value inside another is not left half-shown
-  return (text) => values.reduce((t, v) => t.split(v).join("***"), text);
-}
+export { checkoutDir, MIN_REDACTED_LENGTH, redactor };
 
 function runGit(args: string[], cwd: string, env: Record<string, string>): Promise<{ code: number; stderr: string }> {
   return new Promise((resolve) => {

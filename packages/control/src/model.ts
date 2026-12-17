@@ -31,13 +31,33 @@ function readJson(dir: string, file: string): unknown {
   catch (e) { throw new Error(`${file} is not valid JSON: ${(e as Error).message}`); }
 }
 
+const bad = (field: string, rule: string): Error => new Error(`${COMPOSE_TARGET_FILE}: ${field} ${rule}`);
+const isText = (v: unknown): v is string => typeof v === "string" && v !== "";
+
+function checkTarget(raw: unknown, factory: ResolvedFactory): ComposeTarget {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`${COMPOSE_TARGET_FILE} is not an object`);
+  const t = raw as Record<string, unknown>;
+  if (t["target"] !== "compose") throw bad("target", 'must be "compose"');
+  if (!isText(t["project"])) throw bad("project", "must be a non-empty string");
+  if (!isText(t["network"])) throw bad("network", "must be a non-empty string");
+  if (!isText(t["controlUrl"]) || !/^wss?:\/\//.test(t["controlUrl"])) throw bad("controlUrl", "must start with ws:// or wss://");
+  const images = t["runnerImages"];
+  if (!images || typeof images !== "object" || Array.isArray(images)) throw bad("runnerImages", "must be an object");
+  for (const [name, image] of Object.entries(images)) {
+    if (!isText(image)) throw bad("runnerImages", `has no image name for runner "${name}"`);
+  }
+  for (const worker of Object.values(factory.workers ?? {})) {
+    if (!Object.hasOwn(images, worker.runner)) throw bad(`runner "${worker.runner}"`, `of worker "${worker.name}" has no image in runnerImages`);
+  }
+  return raw as ComposeTarget;
+}
+
 export function loadEmitted(dir: string): { model: FactoryModel; target: ComposeTarget } {
   const factory = readJson(dir, RESOLVED_FILE) as ResolvedFactory | null;
   if (!factory || typeof factory !== "object" || factory.resolvedModelVersion !== RESOLVED_MODEL_VERSION) {
     throw new Error(`${RESOLVED_FILE} has an unsupported resolvedModelVersion (expected ${RESOLVED_MODEL_VERSION})`);
   }
-  const target = readJson(dir, COMPOSE_TARGET_FILE) as ComposeTarget;
-  if (!target || typeof target !== "object") throw new Error(`${COMPOSE_TARGET_FILE} is not an object`);
+  const target = checkTarget(readJson(dir, COMPOSE_TARGET_FILE), factory);
   return { model: toModel(factory), target };
 }
 

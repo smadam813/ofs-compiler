@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import http from "node:http";
 import { RUN_MOUNT, type ComposeTarget } from "@ofsc/shared";
+import { SandboxError } from "./driver.js";
 import type { SandboxDriver, SandboxSpec } from "./driver.js";
 
-export class DockerError extends Error {
+export class DockerError extends SandboxError {
   constructor(message: string, readonly status: number) {
     super(message);
     this.name = "DockerError";
