@@ -4,7 +4,8 @@ import type { PrComment, PrThread, PullRequest, PullRequestSource } from "./sour
 interface Connection<N> { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: N[] }
 interface Actor { __typename: string; login: string }
 interface RawComment {
-  fullDatabaseId: string | null; author: Actor | null; body: string; url: string; createdAt: string; state?: string;   // a conversation comment has no state
+  fullDatabaseId: string | null; author: Actor | null; body: string; url: string; state?: string;   // a conversation comment has no state
+  submittedAt?: string | null; publishedAt?: string | null;   // a review has the first, a comment the second
   reactionGroups: { content: string; viewerHasReacted: boolean }[] | null;
 }
 interface RawThread { id: string; isResolved: boolean; path: string; line: number | null; comments: Connection<RawComment> }
@@ -15,7 +16,7 @@ interface RawHeader {
 type Variables = Record<string, unknown>;
 
 const PAGE = 100;
-const COMMENT = `fullDatabaseId author { __typename login } body url createdAt reactionGroups { content viewerHasReacted }`;
+const COMMENT = `fullDatabaseId author { __typename login } body url reactionGroups { content viewerHasReacted }`;
 /** Reviews and review comments can be drafts; conversation comments cannot. */
 const DRAFTABLE = `${COMMENT} state`;
 const PAGE_INFO = `pageInfo { hasNextPage endCursor }`;
@@ -43,22 +44,22 @@ query($owner: String!, $name: String!, $number: Int!) {
 const LABELS = `#labels
 ${ON_PULL_REQUEST} { repository(owner: $owner, name: $name) { pullRequest(number: $number) { labels(first: ${PAGE}, after: $cursor) { ${PAGE_INFO} nodes { name } } } } }`;
 const REVIEWS = `#reviews
-${ON_PULL_REQUEST} { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviews(first: ${PAGE}, after: $cursor) { ${PAGE_INFO} nodes { ${DRAFTABLE} } } } } }`;
+${ON_PULL_REQUEST} { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviews(first: ${PAGE}, after: $cursor) { ${PAGE_INFO} nodes { ${DRAFTABLE} submittedAt } } } } }`;
 const COMMENTS = `#comments
-${ON_PULL_REQUEST} { repository(owner: $owner, name: $name) { pullRequest(number: $number) { comments(first: ${PAGE}, after: $cursor) { ${PAGE_INFO} nodes { ${COMMENT} } } } } }`;
+${ON_PULL_REQUEST} { repository(owner: $owner, name: $name) { pullRequest(number: $number) { comments(first: ${PAGE}, after: $cursor) { ${PAGE_INFO} nodes { ${COMMENT} publishedAt } } } } }`;
 const THREADS = `#threads
 ${ON_PULL_REQUEST} {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       reviewThreads(first: ${PAGE}, after: $cursor) {
         ${PAGE_INFO}
-        nodes { id isResolved path line comments(first: ${PAGE}) { ${PAGE_INFO} nodes { ${DRAFTABLE} } } }
+        nodes { id isResolved path line comments(first: ${PAGE}) { ${PAGE_INFO} nodes { ${DRAFTABLE} publishedAt } } }
       }
     }
   }
 }`;
 const THREAD_COMMENTS = `#threadComments
-query($id: ID!, $cursor: String) { node(id: $id) { ... on PullRequestReviewThread { comments(first: ${PAGE}, after: $cursor) { ${PAGE_INFO} nodes { ${DRAFTABLE} } } } } }`;
+query($id: ID!, $cursor: String) { node(id: $id) { ... on PullRequestReviewThread { comments(first: ${PAGE}, after: $cursor) { ${PAGE_INFO} nodes { ${DRAFTABLE} publishedAt } } } } }`;
 
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
@@ -175,6 +176,9 @@ const submitted = (c: RawComment): boolean => c.state !== "PENDING";
 function toComment(c: RawComment): PrComment {
   const id = Number(c.fullDatabaseId);
   if (c.fullDatabaseId === null || !Number.isSafeInteger(id) || id <= 0) throw new GitHubError(200, `GitHub gave a comment the id ${String(c.fullDatabaseId)}`);
-  return { id, author: c.author === null ? null : accountLogin(c.author), body: c.body, url: c.url, createdAt: c.createdAt,
+  // For a drafted review, `createdAt` (and the review's own `publishedAt`) is when the draft was started.
+  const postedAt = c.submittedAt ?? c.publishedAt;
+  if (!postedAt) throw new GitHubError(200, `GitHub gave comment ${id} no date`);
+  return { id, author: c.author === null ? null : accountLogin(c.author), body: c.body, url: c.url, postedAt,
     seen: (c.reactionGroups ?? []).some((g) => g.content === "EYES" && g.viewerHasReacted) };
 }

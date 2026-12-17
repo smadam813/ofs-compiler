@@ -134,8 +134,8 @@ export class FeedbackPoller {
 }
 
 /**
- * How many rounds these tasks used. A finished one used none if one of its items has a question and it answered
- * none itself: it asked, or still waits for a person, and the next task starts only after a new comment. But what a
+ * How many rounds these tasks used. A finished one used none if one of its items has a question and it posted
+ * no answer itself: it asked, or still waits for a person, and the next task starts only after a new comment. But what a
  * worker posts without the marker looks like a person's comment too, so no more than `max` of them are free.
  * An item that a later task includes was still open after this one, so an answer to it is the later one's.
  */

@@ -21,13 +21,13 @@ const NOTHING = { items: [], leftOut: 0 };
 describe("which items there are", () => {
   test("a review with text is an item, one without is not", () => {
     expect(find({ reviews: [by("me", 1), by("me", 2, " \n")] })).toEqual({
-      items: [{ id: "review-1", state: "unanswered", author: "me", url: "https://x/1", path: null, line: null, createdAt: at(1), body: "text 1", context: [] }], leftOut: 0,
+      items: [{ id: "review-1", state: "unanswered", author: "me", url: "https://x/1", path: null, line: null, postedAt: at(1), body: "text 1", context: [] }], leftOut: 0,
     });
   });
   test("a thread is named after its newest comment, with the earlier one as context", () => {
     expect(find({ threads: [thread(by("me", 1), by("me", 2))] }).items).toEqual([{
-      id: "thread-2", state: "unanswered", author: "me", url: "https://x/2", path: "src/a.ts", line: 3, createdAt: at(2), body: "text 2",
-      context: [{ author: "me", factory: false, text: "text 1" }],
+      id: "thread-2", state: "unanswered", author: "me", url: "https://x/2", path: "src/a.ts", line: 3, postedAt: at(2), body: "text 2",
+      context: [{ author: "me", factory: false, postedAt: at(1), text: "text 1" }],
     }]);
   });
   test("a resolved thread is skipped", () => {

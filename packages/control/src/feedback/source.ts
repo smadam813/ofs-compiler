@@ -1,5 +1,5 @@
-/** `author` is null for a deleted account and ends in `[bot]` for a bot. `createdAt` is ISO 8601 in UTC, as GitHub gives it. `seen`: the viewer reacted with 👀. */
-export interface PrComment { id: number; author: string | null; body: string; url: string; createdAt: string; seen: boolean }
+/** `author` is null for a deleted account and ends in `[bot]` for a bot. `postedAt`: when others could first read it, so for a drafted review when it was submitted; ISO 8601 in UTC. `seen`: the viewer reacted with 👀. */
+export interface PrComment { id: number; author: string | null; body: string; url: string; postedAt: string; seen: boolean }
 /** Comments are oldest first. */
 export interface PrThread { resolved: boolean; path: string; line: number | null; comments: PrComment[] }
 /** `reviews`, `comments` and each thread's `comments` are oldest first, as GitHub lists them. */

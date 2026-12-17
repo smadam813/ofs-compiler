@@ -67,7 +67,7 @@ blueprint:
       inputs: >-
         The pull request as owner/name#number, its link, its branch, its head commit and the round.
         Every item of feedback in full: its id, its state ("asked" means that this factory has asked a question about it
-        which is still open), its author, its file and line, its link, its text and the rest of its conversation.
+        which is still open), its author, its date, its file and line, its link, its text and the rest of its conversation.
         How many comments were left out, which must not be read.
         If there is a part "Earlier in the conversation and already answered, for context only", that part in full.
         If the stage runs again, also why: each problem the reviewer found, or that the pull request's branch had moved
@@ -84,7 +84,7 @@ blueprint:
       inputs: >-
         The pull request as owner/name#number, its branch and the round.
         Every item of feedback in full: its id, its state ("asked" means that this factory has asked a question about it
-        which is still open), its file and line, its link, its text and the rest of its conversation.
+        which is still open), its author, its date, its file and line, its link, its text and the rest of its conversation.
         If there is a part "Earlier in the conversation and already answered, for context only", that part in full.
         For every item, the engineer's verdict and reply text, word for word.
         The temporary branch or 'none', the head commit the engineer checked out, and the test results

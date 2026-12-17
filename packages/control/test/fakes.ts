@@ -143,7 +143,7 @@ import type { PrComment, PullRequest, PullRequestSource } from "../src/feedback/
 
 /** When the comment with this id was written: a higher id is later. */
 export const at = (id: number): string => new Date(id * 1000).toISOString();
-export const by = (author: string | null, id: number, body = `text ${id}`, seen = false): PrComment => ({ id, author, body, url: `https://x/${id}`, createdAt: at(id), seen });
+export const by = (author: string | null, id: number, body = `text ${id}`, seen = false): PrComment => ({ id, author, body, url: `https://x/${id}`, postedAt: at(id), seen });
 export const pull = (over: Partial<PullRequest> = {}): PullRequest => ({
   repository: "o/n", number: 7, title: "T", url: "https://x/pr", branch: "b", headCommit: "c", base: "main",
   labels: ["factory"], reviews: [], threads: [], comments: [], ...over,

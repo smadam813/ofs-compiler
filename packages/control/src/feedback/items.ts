@@ -3,8 +3,8 @@ import type { PrComment, PrThread, PullRequest } from "./source.js";
 
 export interface FeedbackItem {
   id: string; state: "answered" | "asked" | "unanswered"; author: string; url: string;
-  path: string | null; line: number | null; createdAt: string; body: string;
-  context: { author: string; factory: boolean; text: string }[];   // oldest first, markers removed
+  path: string | null; line: number | null; postedAt: string; body: string;
+  context: { author: string; factory: boolean; postedAt: string; text: string }[];   // oldest first, markers removed
 }
 
 type ContextEntry = FeedbackItem["context"][number];
@@ -31,7 +31,7 @@ const isViewer = (c: PrComment, who: Self): boolean => c.author !== null && same
 function replyOf(c: PrComment, who: Self): { marker: Reply; entry: ContextEntry } | null {
   const p = isViewer(c, who) ? readMarker(c.body) : null;
   if (p?.marker.type !== "reply" || p.marker.factory !== who.factory) return null;
-  return { marker: p.marker, entry: { author: c.author!, factory: true, text: p.text } };
+  return { marker: p.marker, entry: { author: c.author!, factory: true, postedAt: c.postedAt, text: p.text } };
 }
 
 /** This factory's replies, wherever they are: a review is answered in the conversation, also when only reviews are followed. */
@@ -66,7 +66,7 @@ export function findItems(pr: PullRequest, a: FeedbackAutomation, who: Self): { 
     const kinds = repliesTo(id).map((r) => r.marker.kind);
     items.push({
       id, state: c.seen || kinds.includes("answer") ? "answered" : kinds.includes("question") ? "asked" : "unanswered",
-      author: c.author, url: c.url, path: thread?.path ?? null, line: thread?.line ?? null, createdAt: c.createdAt, body: c.body, context,
+      author: c.author, url: c.url, path: thread?.path ?? null, line: thread?.line ?? null, postedAt: c.postedAt, body: c.body, context,
     });
   };
   const addEach = (prefix: "review" | "comment", comments: PrComment[], authors: string[]): void => {
@@ -91,7 +91,7 @@ export function findItems(pr: PullRequest, a: FeedbackAutomation, who: Self): { 
         const reply = replyOf(c, who);
         if (reply) return [reply.entry];
         if (c === newest || !isOneOf(trusted, c)) return [];
-        return [{ author: c.author, factory: false, text: c.body }];
+        return [{ author: c.author, factory: false, postedAt: c.postedAt, text: c.body }];
       });
       add(`thread-${newest.id}`, newest, t, context);
     }

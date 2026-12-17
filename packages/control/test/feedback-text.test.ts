@@ -1,17 +1,17 @@
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { FeedbackAutomation } from "@ofsc/shared";
 import type { FeedbackItem } from "../src/feedback/items.js";
 import type { PullRequest } from "../src/feedback/source.js";
 import { feedbackPrompt, missedNotice, stopNotice } from "../src/feedback/text.js";
 
 const automation: FeedbackAutomation = { name: "fb", stage: "fix", prompt: "Answer the feedback.", triggers: [] };
-const stranger = { id: 9, author: "stranger", body: "evil", url: "https://x/9", createdAt: "2026-01-01T00:00:00Z", seen: false };
+const stranger = { id: 9, author: "stranger", body: "evil", url: "https://x/9", postedAt: "2026-01-01T00:00:00Z", seen: false };
 const pr: PullRequest = {
   repository: "o/n", number: 7, title: "A title anyone could write", url: "https://x/pr", branch: "b", headCommit: "c", base: "main",
   labels: [], reviews: [stranger], threads: [], comments: [stranger],
 };
 const item = (over: Partial<FeedbackItem> = {}): FeedbackItem =>
-  ({ id: "thread-5", state: "unanswered", author: "me", url: "https://x/5", path: "src/a.ts", line: 3, createdAt: "2026-01-01T00:00:00Z", body: "Wrong\nname.", context: [], ...over });
+  ({ id: "thread-5", state: "unanswered", author: "me", url: "https://x/5", path: "src/a.ts", line: 3, postedAt: "2026-01-01T00:00:00Z", body: "Wrong\nname.", context: [], ...over });
 const prompt = (items: FeedbackItem[], leftOut = 0) => feedbackPrompt(automation, pr, { items, leftOut }, { n: 2, max: 3 });
 
 test("the prompt starts with the automation's own and describes the pull request", () => {
@@ -21,57 +21,61 @@ test("the prompt starts with the automation's own and describes the pull request
 });
 test("each open item is shown with its state, author, place, link, body and context", () => {
   const t = prompt([
-    item({ state: "asked", context: [{ author: "pal", factory: false, text: "First.\nMore." }, { author: "me", factory: true, text: "Which one?" }] }),
+    item({ state: "asked", context: [{ author: "pal", factory: false, postedAt: "2025-12-30T00:00:00Z", text: "First.\nMore." }, { author: "me", factory: true, postedAt: "2025-12-31T00:00:00Z", text: "Which one?" }] }),
     item({ id: "review-6", path: null, line: null, body: "All of it." }),
     item({ id: "thread-7", line: null }),
-    item({ id: "comment-8", state: "answered", body: "Old news." }),
   ]);
   expect(t).toContain("--- thread-5 ---\nWrong\nname.\n--- end of thread-5 ---");
   expect(t).toContain("--- review-6 ---\nAll of it.\n--- end of review-6 ---");
   expect(t).toMatch(/thread-5.*asked.*by me.*src\/a\.ts:3/);
-  expect(t).toMatch(/review-6.*unanswered.*by me\n/);
-  expect(t).toMatch(/thread-7.*src\/a\.ts\n/);
+  expect(t).toMatch(/review-6.*unanswered.*by me, 2026-01-01T00:00:00Z\n/);
+  expect(t).toMatch(/thread-7.*src\/a\.ts, 2026/);
   expect(t).toContain("https://x/5");
-  expect(t).toContain("pal:\n> First.\n> More.");
-  expect(t).toContain("this factory:\n> Which one?");
-  for (const s of ["comment-8", "Old news."]) expect(t).not.toContain(s);
+  expect(t).toContain("pal, 2025-12-30T00:00:00Z:\n> First.\n> More.");
+  expect(t).toContain("this factory, 2025-12-31T00:00:00Z:\n> Which one?");
 });
-test("what this factory has answered is shown for context, with its reply", () => {
+describe("what is already answered", () => {
   const HEADING = "Earlier in the conversation and already answered, for context only:";
-  const reply = { author: "me", factory: true, text: "It is needed for X." };
-  const answered = (over: Partial<FeedbackItem>) => item({ state: "answered", path: null, line: null, context: [reply], ...over });
-  const t = prompt([
-    answered({ id: "review-1", body: "Remove this." }),
-    item({ id: "comment-4", path: null, line: null, body: "I disagree, do it." }),
-    answered({ id: "comment-2", body: "Rename it.\nPlease.", context: [{ ...reply, text: "Which name?" }, reply] }),
-    answered({ id: "comment-3", body: "Only seen.", context: [] }),
-    answered({ id: "thread-5", path: "src/a.ts", line: 3, body: "60m. No exceptions.", context: [{ author: "me", factory: false, text: "Test one hour." }, { ...reply, text: "60m or 60m 0s?" }, reply] }),
-    answered({ id: "thread-6", path: "src/a.ts", body: "Looks good.", context: [{ author: "me", factory: false, text: "Nice." }] }),
-  ], 1);
-  const [before, earlier, ...more] = t.split(HEADING);
-  expect(more).toEqual([]);
-  expect(before).toContain("--- comment-4 ---\nI disagree, do it.\n--- end of comment-4 ---");
-  for (const s of ["review-1", "comment-2", "thread-5"]) expect(before).not.toContain(s);
-  expect(earlier).toMatch(/review-1 \(already answered, needs no verdict\), by me\n/);
-  expect(earlier).toContain("--- review-1 ---\nRemove this.\n--- end of review-1 ---");
-  expect(earlier).toContain("--- comment-2 ---\nRename it.\nPlease.\n--- end of comment-2 ---");
-  expect(earlier).toContain("this factory:\n> Which name?\nthis factory:\n> It is needed for X.");
-  expect(earlier).toMatch(/thread-5 \(already answered, needs no verdict\), by me at src\/a\.ts:3\n/);
-  expect(earlier).toContain("--- thread-5 ---\n60m. No exceptions.\n--- end of thread-5 ---");
-  expect(earlier).toContain("me:\n> Test one hour.\nthis factory:\n> 60m or 60m 0s?\nthis factory:\n> It is needed for X.");
-  for (const s of ["Only seen.", "Looks good."]) expect(t).not.toContain(s);
-  expect(prompt([item(), answered({ id: "comment-3", context: [] })])).not.toContain("Earlier in the conversation");
-});
-test("what this factory has answered is in the order it was written, wherever that was, so that the later of two decisions is known", () => {
-  const context = [{ author: "me", factory: true, text: "Done." }];
-  const t = prompt([
-    item({ id: "review-30", state: "answered", createdAt: "2026-03-03T10:00:00Z", context }),
-    item({ id: "thread-90", state: "answered", createdAt: "2026-03-01T10:00:00Z", context }),
-    item({ id: "comment-10", state: "answered", createdAt: "2026-03-02T10:00:00Z", context }),
-    item(),
-  ]);
-  expect([...t.matchAll(/^--- ([a-z]+-\d+) ---$/gm)].map((m) => m[1])).toEqual(["thread-5", "thread-90", "comment-10", "review-30"]);
-  expect(t).toContain("for context only:\n\nOldest first. Where two of a person's decisions differ, the later one holds.\n\nthread-90 (");
+  const day = (n: number): string => `2026-03-0${n}T10:00:00Z`;
+  const person = (n: number, text: string) => ({ author: "me", factory: false, postedAt: day(n), text });
+  const reply = (n: number, text: string) => ({ author: "me", factory: true, postedAt: day(n), text });
+  const answered = (over: Partial<FeedbackItem>) => item({ state: "answered", path: null, line: null, ...over });
+  const earlierPart = (...items: FeedbackItem[]): string => {
+    const [before, earlier, ...more] = prompt([item({ id: "comment-4", body: "I disagree, do it." }), ...items]).split(HEADING);
+    expect(more).toEqual([]);
+    expect(before).toContain("--- comment-4 ---\nI disagree, do it.\n--- end of comment-4 ---");
+    for (const i of items) expect(before).not.toContain(i.id);
+    return earlier!;
+  };
+  test("is shown for context, with this factory's reply", () => {
+    const t = earlierPart(answered({ id: "review-1", postedAt: day(1), body: "Remove this.\nPlease.", context: [reply(2, "It is needed for X.")] }));
+    expect(t).toContain(`review-1 (already answered, needs no verdict), by me, ${day(1)}\nhttps://x/5\nme, ${day(1)}:\n> Remove this.\n> Please.\nthis factory, ${day(2)}:\n> It is needed for X.`);
+    expect(t).not.toContain("only reacted");
+  });
+  test("is not mentioned when there is nothing", () => {
+    expect(prompt([item()])).not.toContain("Earlier in the conversation");
+  });
+  test("shows a thread in the order it was written, so that an overruled decision does not come last", () => {
+    const t = earlierPart(answered({
+      id: "thread-5", path: "src/a.ts", line: 3, postedAt: day(3), body: "No: 60m.",
+      context: [person(1, "Use 30m."), reply(2, "Done in abc."), reply(4, "Done in def.")],
+    }));
+    expect(t).toContain("by me at src/a.ts:3, ");
+    expect([...t.matchAll(/^> (.*)$/gm)].map((m) => m[1])).toEqual(["Use 30m.", "Done in abc.", "No: 60m.", "Done in def."]);
+  });
+  test("keeps the order when dates are equal", () => {
+    const t = earlierPart(answered({ postedAt: day(1), body: "No: 60m.", context: [person(1, "Use 30m."), reply(1, "Done.")], id: "thread-5" }));
+    expect([...t.matchAll(/^> (.*)$/gm)].map((m) => m[1])).toEqual(["Use 30m.", "No: 60m.", "Done."]);
+  });
+  test("includes what it only reacted to: a person may have decided something there", () => {
+    const t = earlierPart(answered({ id: "comment-3", body: "Always 45m, also later." }));
+    expect(t).toContain("> Always 45m, also later.\n(This factory only reacted to it.)");
+  });
+  test("is sorted by date, wherever it was written", () => {
+    const t = earlierPart(...[["review-30", 3], ["thread-90", 1], ["comment-10", 2]].map(([id, n]) => answered({ id: id as string, postedAt: day(n as number) })));
+    expect([...t.matchAll(/^([a-z]+-\d+) \(/gm)].map((m) => m[1])).toEqual(["thread-90", "comment-10", "review-30"]);
+    expect(t).toContain("Where two decisions by people differ, the one with the later date holds.");
+  });
 });
 test("what was left out is counted, never shown", () => {
   const t = prompt([item()], 2);

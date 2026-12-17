@@ -48,6 +48,11 @@ describe("prompts", () => {
     expect(t).toMatch(/separate checkout/);
     expect(t).toMatch(/cannot see this conversation/);
   });
+  test("briefRequest leaves how to do a stage to the stage, unless the brief is all the reader gets", () => {
+    expect(p.briefRequest(impl)).toMatch(/every one of these inputs in full/);
+    expect(p.briefRequest(impl)).not.toMatch(/what to do/);
+    for (const s of [nested, leaf("x", "engineer", [], { inputs: undefined })]) expect(p.briefRequest(s)).toMatch(/what to do/);
+  });
   test("scopeReport", () => {
     expect(p.scopeReport(nested)).toContain("a verdict");
   });

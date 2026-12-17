@@ -28,7 +28,7 @@ const listing = (...prs: { number: number; labels?: string[]; cross?: boolean }[
 });
 const author = (login: string, typename = "User") => ({ __typename: typename, login });
 const comment = (id: number, over: Record<string, unknown> = {}) => ({
-  fullDatabaseId: String(id), author: author("alice"), body: `text ${id}`, url: `https://x/${id}`, createdAt: "2026-01-02T03:04:05Z", state: "SUBMITTED", reactionGroups: [], ...over,
+  fullDatabaseId: String(id), author: author("alice"), body: `text ${id}`, url: `https://x/${id}`, publishedAt: "2026-01-02T03:04:05Z", state: "SUBMITTED", reactionGroups: [], ...over,
 });
 const header = (over: Record<string, unknown> = {}) => ({
   repository: { pullRequest: { title: "T", url: "https://x/pr", headRefName: "br", headRefOid: "abc", baseRefName: "main", state: "OPEN", isCrossRepository: false, labels: page([{ name: "factory" }]), ...over } },
@@ -130,7 +130,25 @@ describe("what is read", () => {
   test("ids and links come from the full database id and the url", async () => {
     const { source: s } = source({ comments: () => connection("comments", page([comment(12345678901)])) });
     const [pr] = await s.list("o/n", ["factory"]);
-    expect(pr!.comments[0]).toEqual({ id: 12345678901, author: "alice", body: "text 12345678901", url: "https://x/12345678901", createdAt: "2026-01-02T03:04:05Z", seen: false });
+    expect(pr!.comments[0]).toEqual({ id: 12345678901, author: "alice", body: "text 12345678901", url: "https://x/12345678901", postedAt: "2026-01-02T03:04:05Z", seen: false });
+  });
+  test("the date is when others could read it: a review has its own field for that", async () => {
+    const { source: s } = source({
+      reviews: () => connection("reviews", page([comment(1, { submittedAt: "2026-01-03T00:00:00Z", publishedAt: undefined })])),
+      comments: () => connection("comments", page([comment(2)])),
+    });
+    const [pr] = await s.list("o/n", ["factory"]);
+    expect([pr!.reviews[0]!.postedAt, pr!.comments[0]!.postedAt]).toEqual(["2026-01-03T00:00:00Z", "2026-01-02T03:04:05Z"]);
+  });
+  test("each query asks for its date, and a comment without one is an error", async () => {
+    const thread = { id: "T", isResolved: false, path: "a.ts", line: 1, comments: page([comment(1)], "c1") };
+    const { source: s, calls } = source({ threads: () => connection("reviewThreads", page([thread])), threadComments: () => ({ node: { comments: page([comment(2)]) } }) });
+    await s.list("o/n", ["factory"]);
+    const query = (key: string): string => calls.find((c) => c.query.startsWith(`#${key}\n`))!.query;
+    expect(query("reviews")).toContain("submittedAt");
+    for (const key of ["comments", "threads", "threadComments"]) expect(query(key)).toContain("publishedAt");
+    const { source: bad } = source({ comments: () => connection("comments", page([comment(7, { publishedAt: null })])) });
+    await expect(bad.list("o/n", ["factory"])).rejects.toThrow("comment 7 no date");
   });
 });
 

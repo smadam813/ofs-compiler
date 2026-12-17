@@ -99,7 +99,11 @@ export function stageTurn(stage: ResolvedLeafStage, brief: string | null): strin
 export function briefRequest(stage: ResolvedStage): string {
   return [
     `The stage "${stage.name}" is next, staffed by ${stage.worker}. It needs these inputs: ${stage.inputs ?? "none declared"}.`,
-    "Write a brief for it, using what you know from this conversation. The reader works in a separate checkout and cannot see this conversation, so include everything it needs: what to do, what has been decided, and where to find any files or branches.",
+    "Write a brief for it, using what you know from this conversation. The reader works in a separate checkout and cannot see this conversation.",
+    stage.kind === "scope" || !stage.inputs
+      ? "So include everything it needs: what to do, what has been decided, and where to find any files or branches."
+      // A worker follows its brief over its stage, so a brief must not repeat or contradict how the stage is done.
+      : "So include every one of these inputs in full, what has been decided or found that they depend on, and where to find any files or branches. The reader also gets the stage's own instructions, which you have not seen. Give it the facts, and leave how to do the stage to those instructions.",
   ].join("\n");
 }
 
