@@ -1,4 +1,4 @@
-import { GitHubError, type GitHubApi } from "@ofsc/shared";
+import { accountLogin, GitHubError, type GitHubApi } from "@ofsc/shared";
 import type { PrComment, PrThread, PullRequest, PullRequestSource } from "./source.js";
 
 interface Connection<N> { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: N[] }
@@ -62,11 +62,6 @@ query($id: ID!, $cursor: String) { node(id: $id) { ... on PullRequestReviewThrea
 
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
-/** A login the way every other place writes it: a bot ends in `[bot]`, once. */
-function login(actor: Actor): string {
-  return actor.__typename === "Bot" && !actor.login.endsWith("[bot]") ? `${actor.login}[bot]` : actor.login;
-}
-
 /** Every node of a connection, following its cursor. A page that claims more without a new cursor is an error, never a loop. */
 async function drain<N>(first: Connection<N>, more: (cursor: string) => Promise<Connection<N>>): Promise<N[]> {
   const nodes = [...first.nodes];
@@ -89,7 +84,7 @@ export class GitHubPullRequests implements PullRequestSource {
 
   viewer(): Promise<string> {
     // A failure is not remembered, so a later call asks again.
-    this.who ??= this.api.graphql<{ viewer: Actor }>(VIEWER, {}).then((d) => login(d.viewer));
+    this.who ??= this.api.graphql<{ viewer: Actor }>(VIEWER, {}).then((d) => accountLogin(d.viewer));
     this.who.catch(() => { this.who = null; });
     return this.who;
   }
@@ -180,6 +175,6 @@ const submitted = (c: RawComment): boolean => c.state !== "PENDING";
 function toComment(c: RawComment): PrComment {
   const id = Number(c.fullDatabaseId);
   if (c.fullDatabaseId === null || !Number.isSafeInteger(id) || id <= 0) throw new GitHubError(200, `GitHub gave a comment the id ${String(c.fullDatabaseId)}`);
-  return { id, author: c.author === null ? null : login(c.author), body: c.body, url: c.url,
+  return { id, author: c.author === null ? null : accountLogin(c.author), body: c.body, url: c.url,
     seen: (c.reactionGroups ?? []).some((g) => g.content === "EYES" && g.viewerHasReacted) };
 }

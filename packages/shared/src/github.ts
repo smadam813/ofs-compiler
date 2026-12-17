@@ -11,6 +11,11 @@ export interface GitHubApi {
   graphql<T>(query: string, variables: Record<string, unknown>): Promise<T>;
 }
 
+/** The login of an account that GraphQL returned, as REST and people write it: a bot's ends in `[bot]`, once. */
+export function accountLogin(account: { __typename: string; login: string }): string {
+  return account.__typename === "Bot" && !account.login.endsWith("[bot]") ? `${account.login}[bot]` : account.login;
+}
+
 const BASE = "https://api.github.com";
 const TIMEOUT_MS = 30_000;
 const MAX_MESSAGE = 200;

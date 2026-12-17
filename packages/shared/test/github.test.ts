@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { GitHubError, gitHubApi, type FetchFn } from "../src/github.js";
+import { accountLogin, GitHubError, gitHubApi, type FetchFn } from "../src/github.js";
 
 const TOKEN = "ghp_secretsecret123";
 const reply = (status: number, body: string | null): FetchFn => async () => new Response(body, { status });
@@ -64,4 +64,12 @@ describe("a failure", () => {
     expect(await gitHubApi(TOKEN, reply(200, '{"errors":[],"data":{"a":1}}')).graphql("q", {})).toEqual({ a: 1 });
     await failure(gitHubApi(TOKEN, reply(200, "{}")).graphql("q", {}));
   });
+});
+
+test.each([
+  ["User", "foo", "foo"],
+  ["Bot", "foo", "foo[bot]"],
+  ["Bot", "foo[bot]", "foo[bot]"],
+])("the login of a %s that GraphQL calls %s is %s", (__typename, login, expected) => {
+  expect(accountLogin({ __typename, login })).toBe(expected);
 });

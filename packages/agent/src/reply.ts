@@ -2,7 +2,7 @@
 import { realpathSync } from "node:fs";
 import { text as readAll } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
-import { FACTORY_NAME_VARIABLE, GitHubError, gitHubApi, ITEM_ID, readMarker, withMarker, type GitHubApi, type ReplyKind } from "@ofsc/shared";
+import { accountLogin, FACTORY_NAME_VARIABLE, GitHubError, gitHubApi, ITEM_ID, readMarker, withMarker, type GitHubApi, type ReplyKind } from "@ofsc/shared";
 
 export interface ReplyIO { out(s: string): void; err(s: string): void }
 
@@ -21,26 +21,43 @@ const REACT = `mutation($id: ID!) { addReaction(input: { subjectId: $id, content
 const NOTHING = "Nothing to change.";
 
 /** `name` is the id the marker holds, and `id` is GitHub's number in it. */
-interface Item { name: string; sort: "thread" | "review" | "comment"; id: string }
+interface ItemId { name: string; sort: "thread" | "review" | "comment"; id: string }
+/** An item as GitHub knows it. `inReplyTo` is the first comment of a thread, when that is another one. */
+interface Item extends ItemId { nodeId: string; inReplyTo?: number }
+interface RawItem { node_id: string; in_reply_to_id?: number; pull_request_url?: string; issue_url?: string }
 interface RawComment { user: { login: string } | null; body: string | null }
 
 /** One pull request, as the account of the token sees it. */
 class Replies {
   constructor(private readonly api: GitHubApi, private readonly repository: string, private readonly pullRequest: string, private readonly factory: string) {}
 
+  /** Reads the item. Null when it does not exist or is on another pull request. */
+  async find(item: ItemId): Promise<Item | null> {
+    let raw: RawItem;
+    try {
+      raw = await this.api.rest("GET", this.itemPath(item)) as RawItem;
+    } catch (e) {
+      if (e instanceof GitHubError && e.status === 404) return null;
+      throw e;
+    }
+    // A review is read under its pull request. A comment is found by its own number, whichever pull request it is on.
+    if (item.sort === "thread" && !raw.pull_request_url?.endsWith(`/pulls/${this.pullRequest}`)) return null;
+    if (item.sort === "comment" && !raw.issue_url?.endsWith(`/issues/${this.pullRequest}`)) return null;
+    return { ...item, nodeId: raw.node_id, inReplyTo: raw.in_reply_to_id };
+  }
+
   /** Posts the text with its marker. False, and nothing is posted, when the item already has a reply of this kind. */
   async post(item: Item, kind: ReplyKind, text: string): Promise<boolean> {
     if (await this.has(item, kind)) return false;
     const body = withMarker(text, { type: "reply", factory: this.factory, item: item.name, kind });
-    await this.api.rest("POST", await this.replyPath(item), { body });
+    await this.api.rest("POST", this.replyPath(item), { body });
     return true;
   }
 
   /** Reacts with 👀, which changes nothing when it is there already. False when GitHub does not let the token react. */
   async react(item: Item): Promise<boolean> {
-    const { node_id: id } = await this.api.rest("GET", this.itemPath(item)) as { node_id: string };
     try {
-      await this.api.graphql(REACT, { id });
+      await this.api.graphql(REACT, { id: item.nodeId });
       return true;
     } catch (e) {
       if (e instanceof GitHubError && e.status === 403) return false;
@@ -53,7 +70,7 @@ class Replies {
     return `/repos/${this.repository}/${item.sort === "thread" ? "pulls" : "issues"}/${this.pullRequest}/comments`;
   }
 
-  private itemPath(item: Item): string {
+  private itemPath(item: ItemId): string {
     switch (item.sort) {
       case "thread": return `/repos/${this.repository}/pulls/comments/${item.id}`;
       case "review": return `/repos/${this.repository}/pulls/${this.pullRequest}/reviews/${item.id}`;
@@ -62,15 +79,14 @@ class Replies {
   }
 
   /** A thread item is named after the thread's newest comment, but GitHub takes replies to the first one only. */
-  private async replyPath(item: Item): Promise<string> {
-    if (item.sort !== "thread") return this.listPath(item);
-    const comment = await this.api.rest("GET", this.itemPath(item)) as { in_reply_to_id?: number };
-    return `${this.listPath(item)}/${comment.in_reply_to_id ?? item.id}/replies`;
+  private replyPath(item: Item): string {
+    return item.sort === "thread" ? `${this.listPath(item)}/${item.inReplyTo ?? item.id}/replies` : this.listPath(item);
   }
 
   /** Anyone can write a marker, so one counts only when the token's own account posted it. */
   private async has(item: Item, kind: ReplyKind): Promise<boolean> {
-    const viewer = (await this.viewer()).toLowerCase();
+    const account = await this.api.graphql<{ viewer: { __typename: string; login: string } }>(VIEWER, {});
+    const viewer = accountLogin(account.viewer).toLowerCase();
     for (let page = 1; ; page++) {
       const comments = await this.api.rest("GET", `${this.listPath(item)}?per_page=${PAGE}&page=${page}`);
       if (!Array.isArray(comments)) throw new GitHubError(200, "GitHub did not answer with a list of comments");
@@ -81,12 +97,6 @@ class Replies {
       }
       if (comments.length < PAGE) return false;
     }
-  }
-
-  /** The token's account, written as REST writes an author: a bot ends in `[bot]`. */
-  private async viewer(): Promise<string> {
-    const { viewer } = await this.api.graphql<{ viewer: { __typename: string; login: string } }>(VIEWER, {});
-    return viewer.__typename === "Bot" && !viewer.login.endsWith("[bot]") ? `${viewer.login}[bot]` : viewer.login;
   }
 }
 
@@ -111,10 +121,14 @@ export async function reply(
   const text = kind === "nothing" ? NOTHING : await stdin();
   if (text.trim() === "") return usage("there is no text on standard input");
 
-  const [sort, id] = name.split("-") as [Item["sort"], string];
-  const item: Item = { name, sort, id };
+  const [sort, id] = name.split("-") as [ItemId["sort"], string];
   const replies = new Replies(api ?? gitHubApi(token), where[1]!, where[2]!, factory);
   try {
+    const item = await replies.find({ name, sort, id });
+    if (!item) {
+      io.err(`ofs-reply: ${name} is not on ${pr}, so nothing was posted.\n`);
+      return 1;
+    }
     if (kind === "nothing" && await replies.react(item)) {
       io.out(`${name}: marked as seen.\n`);
       return 0;

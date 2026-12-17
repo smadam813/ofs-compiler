@@ -14,16 +14,21 @@ const marked = (item: string, kind: "answer" | "question", over: { login?: strin
   ({ user: { login: over.login ?? "me" }, body: withMarker("done", { type: "reply", factory: over.factory ?? "my factory", item, kind }) });
 const REVIEW_COMMENTS = "/repos/o/n/pulls/7/comments";
 const CONVERSATION = "/repos/o/n/issues/7/comments";
+const API = "https://api.github.com";
+/** Where a review comment and a conversation comment say they belong. A review says it by being found under its pull request. */
+const inThread = (pr = 7) => ({ pull_request_url: `${API}/repos/o/n/pulls/${pr}` });
+const inConversation = (pr = 7) => ({ issue_url: `${API}/repos/o/n/issues/${pr}` });
 
 /** A scripted GitHub: `lists` are served in pages, `gets` as they are, and anything else is a 404. */
 function github(s: Script = {}) {
   const posts: { path: string; body: string }[] = [];
   const reactions: unknown[] = [];
+  const read: string[] = [];
   let calls = 0;
   const gets: Record<string, unknown> = {
-    "/repos/o/n/pulls/comments/5": { node_id: "THREAD", in_reply_to_id: 3 },
+    "/repos/o/n/pulls/comments/5": { node_id: "THREAD", in_reply_to_id: 3, ...inThread() },
     "/repos/o/n/pulls/7/reviews/5": { node_id: "REVIEW" },
-    "/repos/o/n/issues/comments/5": { node_id: "COMMENT" },
+    "/repos/o/n/issues/comments/5": { node_id: "COMMENT", ...inConversation() },
     ...s.gets,
   };
   const api: GitHubApi = {
@@ -40,6 +45,7 @@ function github(s: Script = {}) {
         const page = Number(url.searchParams.get("page"));
         return (s.lists?.[url.pathname] ?? []).slice((page - 1) * size, page * size);
       }
+      read.push(path);
       if (path in gets) return gets[path];
       throw new GitHubError(404, "GitHub answered 404: Not Found");
     },
@@ -52,7 +58,7 @@ function github(s: Script = {}) {
       return {} as T;
     },
   };
-  return { api, posts, reactions, calls: () => calls };
+  return { api, posts, reactions, read, calls: () => calls };
 }
 
 async function run(argv: string[], o: { text?: string; env?: Record<string, string | undefined>; api?: GitHubApi } = {}) {
@@ -70,7 +76,7 @@ describe("where an answer goes", () => {
     expect(readMarker(gh.posts[0]!.body)).toEqual({ text: "Fixed.", marker: { type: "reply", factory: "my factory", item: "thread-5", kind: "answer" } });
   });
   test("a comment that is the thread's first gets the reply itself", async () => {
-    const gh = github({ gets: { "/repos/o/n/pulls/comments/5": { node_id: "THREAD" } } });
+    const gh = github({ gets: { "/repos/o/n/pulls/comments/5": { node_id: "THREAD", ...inThread() } } });
     await run([PR, "thread-5", "question"], { api: gh.api });
     expect(gh.posts.map((p) => p.path)).toEqual(["/repos/o/n/pulls/7/comments/5/replies"]);
     expect(readMarker(gh.posts[0]!.body)!.marker).toMatchObject({ item: "thread-5", kind: "question" });
@@ -171,6 +177,45 @@ describe("nothing", () => {
   });
 });
 
+describe("an item that is not on the pull request", () => {
+  const KINDS = ["answer", "question", "nothing"];
+  const each = (items: string[]) => items.flatMap((item) => KINDS.map((kind): [string, string] => [item, kind]));
+  async function refused(item: string, kind: string, s: Script = {}) {
+    const gh = github(s);
+    const r = await run([PR, item, kind], { api: gh.api });
+    expect(r).toMatchObject({ code: 1, out: "" });
+    expect(r.err).toContain(`${item} is not on ${PR}`);
+    expect(gh.posts).toEqual([]);
+    expect(gh.reactions).toEqual([]);
+  }
+  test.each(each(["thread-6", "review-6", "comment-6"]))("%s, which does not exist: %s posts nothing", async (item, kind) => {
+    await refused(item, kind);
+  });
+  // 77 ends like 7.
+  test.each(each(["thread-8", "thread-9", "comment-8", "comment-9"]))("%s, which is on another one: %s posts nothing", async (item, kind) => {
+    await refused(item, kind, { gets: {
+      "/repos/o/n/pulls/comments/8": { node_id: "X", ...inThread(77) }, "/repos/o/n/pulls/comments/9": { node_id: "X", ...inThread(1) },
+      "/repos/o/n/issues/comments/8": { node_id: "X", ...inConversation(77) }, "/repos/o/n/issues/comments/9": { node_id: "X", ...inConversation(1) },
+    } });
+  });
+  test("a comment that does not say where it belongs is refused", async () => {
+    await refused("thread-8", "answer", { gets: { "/repos/o/n/pulls/comments/8": { node_id: "X" } } });
+  });
+  test("GitHub failing is not taken for a missing item", async () => {
+    const gh = github();
+    const api: GitHubApi = { ...gh.api, rest: async () => { throw new GitHubError(502, "GitHub answered 502: bad gateway"); } };
+    const r = await run([PR, "comment-5", "answer"], { api });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("502");
+    expect(r.err).not.toContain("is not on");
+  });
+  test.each(each(["thread-5", "review-5", "comment-5"]))("%s is read only once for %s", async (item, kind) => {
+    const gh = github({ react: FORBIDDEN });
+    expect((await run([PR, item, kind], { api: gh.api })).code).toBe(0);
+    expect(gh.read).toHaveLength(1);
+  });
+});
+
 describe("wrong use exits 2 and calls nothing", () => {
   test.each<[string, string[], string?]>([
     ["no arguments", []],
@@ -208,11 +253,6 @@ describe("a failure exits 1", () => {
     expect(r.code).toBe(1);
     expect(r.err).toContain("422");
     expect(r.out).toBe("");
-  });
-  test("the item does not exist", async () => {
-    const gh = github();
-    expect((await run([PR, "thread-6", "answer"], { api: gh.api })).code).toBe(1);
-    expect(gh.posts).toEqual([]);
   });
   test("a list that is not one posts nothing, because the reply could be there", async () => {
     const gh = github();
