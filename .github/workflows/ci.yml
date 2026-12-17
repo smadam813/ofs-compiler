@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ofs
+          POSTGRES_PASSWORD: ofs
+          POSTGRES_DB: ofs
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ofs"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Before the tests: the bundle tests are skipped when the bundles are not built.
+      - run: npm run build
+      - run: npm test
+        env:
+          # Turns on the Postgres store tests. The other opt-in tests need Docker Compose or a model server.
+          OFS_TEST_DATABASE_URL: postgres://ofs:ofs@127.0.0.1:5432/ofs
+      - name: Check this repository's own factory
+        run: node packages/compiler/dist/cli.js check factory
