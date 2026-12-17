@@ -1,7 +1,5 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 ## Build and test
 
 - Run `npm run build` before `npm test`. Without the bundles in `packages/compiler/dist-runtime/`, the bundle tests are skipped, not failed.
