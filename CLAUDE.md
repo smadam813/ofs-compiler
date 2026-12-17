@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - After changing `packages/control`, `packages/agent` or `packages/shared`, run `npm run build` again before `ofsc build`: it copies the prebuilt bundles, so it would otherwise emit the old runtime.
 - Typecheck with `npx tsc -b packages/shared packages/compiler packages/control packages/agent`. It covers `src` only. Nothing typechecks the test files, so read type changes through to their tests.
 - One test: `npx vitest run packages/compiler/test/compile.test.ts -t "<name>"`.
-- There is no linter or formatter. Match the surrounding style.
+- Run `npm run lint` before committing. If a rule does not fit, change it in `.oxlintrc.json` with a reason instead of rewriting deliberate code. There is no formatter: match the surrounding style.
 - The Postgres, Docker, Compose and model tests are skipped unless their `OFS_TEST_*` variable is set (table in `README.md`). `/full-check` runs them.
 
 ## Rules for the code

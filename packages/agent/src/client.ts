@@ -158,7 +158,7 @@ export class AgentClient {
     if (this.preparing) return;   // the outcome goes to whichever connection is current when it arrives
     this.preparing = true;
     this.log("preparing the workspace");
-    this.o.prepare(init).then(
+    void this.o.prepare(init).then(
       (harness): Outcome => ({ ok: true, harness }),
       (e: unknown): Outcome => ({
         ok: false,
