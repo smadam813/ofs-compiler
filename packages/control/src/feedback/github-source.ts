@@ -4,8 +4,8 @@ import type { PrComment, PrThread, PullRequest, PullRequestSource } from "./sour
 interface Connection<N> { pageInfo: { hasNextPage: boolean; endCursor: string | null }; nodes: N[] }
 interface Actor { __typename: string; login: string }
 interface RawComment {
-  fullDatabaseId: string; author: Actor | null; body: string; url: string; state?: string;   // a conversation comment has no state
-  reactionGroups: { content: string; viewerHasReacted: boolean }[];
+  fullDatabaseId: string | null; author: Actor | null; body: string; url: string; state?: string;   // a conversation comment has no state
+  reactionGroups: { content: string; viewerHasReacted: boolean }[] | null;
 }
 interface RawThread { id: string; isResolved: boolean; path: string; line: number | null; comments: Connection<RawComment> }
 interface RawHeader {
@@ -134,16 +134,15 @@ export class GitHubPullRequests implements PullRequestSource {
   }
 
   /** One connection of a pull request. A pull request that has gone is an error: the call has to fail, not return less. */
-  private async connection<T>(query: string, where: Variables, number: number, cursor: string | null): Promise<T> {
-    const d = await this.api.graphql<{ repository: { pullRequest: T | null } | null }>(query, { ...where, number, cursor });
+  private async connection<T>(query: string, where: Variables, number: number, cursor?: string | null): Promise<T> {
+    const d = await this.api.graphql<{ repository: { pullRequest: T | null } | null }>(query, { ...where, number, ...(cursor === undefined ? {} : { cursor }) });
     if (!d.repository?.pullRequest) throw new GitHubError(404, `Pull request ${number} was not found while it was being read`);
     return d.repository.pullRequest;
   }
 
   private async read(repository: string, where: Variables, number: number): Promise<PullRequest | null> {
-    const d = await this.api.graphql<{ repository: { pullRequest: RawHeader | null } | null }>(HEADER, { ...where, number });
-    const head = d.repository?.pullRequest;
-    if (!head || head.state !== "OPEN" || head.isCrossRepository) return null;
+    const head = await this.connection<RawHeader>(HEADER, where, number);
+    if (head.state !== "OPEN" || head.isCrossRepository) return null;
     const page = <K extends string>(query: string, key: K) => (cursor: string | null) =>
       this.connection<Record<K, Connection<RawComment>>>(query, where, number, cursor).then((p) => p[key]);
     const all = async (query: string, key: string): Promise<RawComment[]> => {
@@ -178,7 +177,9 @@ export class GitHubPullRequests implements PullRequestSource {
 /** A draft is visible to its author's token only, and is not feedback yet. */
 const submitted = (c: RawComment): boolean => c.state !== "PENDING";
 
-const toComment = (c: RawComment): PrComment => ({
-  id: Number(c.fullDatabaseId), author: c.author === null ? null : login(c.author), body: c.body, url: c.url,
-  seen: c.reactionGroups.some((g) => g.content === "EYES" && g.viewerHasReacted),
-});
+function toComment(c: RawComment): PrComment {
+  const id = Number(c.fullDatabaseId);
+  if (c.fullDatabaseId === null || !Number.isSafeInteger(id) || id <= 0) throw new GitHubError(200, `GitHub gave a comment the id ${String(c.fullDatabaseId)}`);
+  return { id, author: c.author === null ? null : login(c.author), body: c.body, url: c.url,
+    seen: (c.reactionGroups ?? []).some((g) => g.content === "EYES" && g.viewerHasReacted) };
+}

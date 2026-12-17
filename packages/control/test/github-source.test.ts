@@ -48,6 +48,11 @@ const source = (over: Record<string, (vars: Vars, n: number) => unknown> = {}) =
 };
 
 describe("viewer", () => {
+  test("a failed ask is asked again", async () => {
+    const { source: s } = source({ viewer: (_v, n) => { if (n === 1) throw new GitHubError(500, "boom"); return { viewer: { __typename: "User", login: "me" } }; } });
+    await expect(s.viewer()).rejects.toBeInstanceOf(GitHubError);
+    expect(await s.viewer()).toBe("me");
+  });
   test("is asked for once and then remembered", async () => {
     const { source: s, calls } = source();
     expect(await s.viewer()).toBe("me");
@@ -194,9 +199,37 @@ describe("failure", () => {
     });
     await expect(s.list("o/n", ["factory"])).rejects.toMatchObject({ status: 500 });
   });
-  test("a missing pull request is dropped, not an error", async () => {
+  test("a failure on the second page of a connection rejects the call", async () => {
+    const { source: s } = source({
+      reviews: (v) => { if (v.cursor !== null) throw new GitHubError(502, "boom"); return connection("reviews", page([comment(1)], "C1")); },
+    });
+    await expect(s.list("o/n", ["factory"])).rejects.toMatchObject({ status: 502 });
+  });
+  test("a pull request whose header is missing rejects the call", async () => {
     const { source: s } = source({ header: () => ({ repository: { pullRequest: null } }) });
-    expect(await s.list("o/n", ["factory"])).toEqual([]);
+    await expect(s.list("o/n", ["factory"])).rejects.toBeInstanceOf(GitHubError);
+  });
+  test("a header whose repository is missing rejects the call", async () => {
+    const { source: s } = source({ header: () => ({ repository: null }) });
+    await expect(s.list("o/n", ["factory"])).rejects.toBeInstanceOf(GitHubError);
+  });
+  test("a thread that is gone while its comments are read rejects the call", async () => {
+    const { source: s } = source({
+      threads: () => connection("reviewThreads", page([{ id: "T1", isResolved: false, path: "a.ts", line: 1, comments: page([comment(1)], "K1") }])),
+      threadComments: () => ({ node: null }),
+    });
+    await expect(s.list("o/n", ["factory"])).rejects.toBeInstanceOf(GitHubError);
+  });
+  test("a comment without a usable id rejects the call", async () => {
+    for (const fullDatabaseId of [null, "0", "abc", "9007199254740993"]) {
+      const { source: s } = source({ comments: () => connection("comments", page([comment(1, { fullDatabaseId })])) });
+      await expect(s.list("o/n", ["factory"])).rejects.toBeInstanceOf(GitHubError);
+    }
+  });
+  test("null reactions mean no reactions", async () => {
+    const { source: s } = source({ comments: () => connection("comments", page([comment(1, { reactionGroups: null })])) });
+    const [pr] = await s.list("o/n", ["factory"]);
+    expect(pr!.comments[0]!.seen).toBe(false);
   });
   test("a missing repository is a GitHubError", async () => {
     const { source: s } = source({ list: () => ({ repository: null }) });
