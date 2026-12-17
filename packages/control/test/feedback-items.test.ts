@@ -24,6 +24,10 @@ describe("which items there are", () => {
       items: [{ id: "review-1", state: "unanswered", author: "me", url: "https://x/1", path: null, line: null, postedAt: at(1), body: "text 1", context: [] }], leftOut: 0,
     });
   });
+  test("every comment in a conversation has its date, also this factory's reply", () => {
+    const [item] = find({ threads: [thread(by("me", 1), marked(2, "thread-1", "question"), by("me", 3))] }).items;
+    expect([...item!.context.map((c) => c.postedAt), item!.postedAt]).toEqual([at(1), at(2), at(3)]);
+  });
   test("a thread is named after its newest comment, with the earlier one as context", () => {
     expect(find({ threads: [thread(by("me", 1), by("me", 2))] }).items).toEqual([{
       id: "thread-2", state: "unanswered", author: "me", url: "https://x/2", path: "src/a.ts", line: 3, postedAt: at(2), body: "text 2",

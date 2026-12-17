@@ -103,7 +103,7 @@ export function briefRequest(stage: ResolvedStage): string {
     stage.kind === "scope" || !stage.inputs
       ? "So include everything it needs: what to do, what has been decided, and where to find any files or branches."
       // A worker follows its brief over its stage, so a brief must not repeat or contradict how the stage is done.
-      : "So include every one of these inputs in full, what has been decided or found that they depend on, and where to find any files or branches. The reader also gets the stage's own instructions, which you have not seen. Give it the facts, and leave how to do the stage to those instructions.",
+      : "So include every one of these inputs in full, copied where you have the text, and where to find any files or branches. If the stage has run before, also say in full why it runs again: what was found, asked for or failed. The reader also gets the stage's own instructions, which you have not seen. Give it the facts, and leave how to do the stage to those instructions.",
   ].join("\n");
 }
 

@@ -28,11 +28,11 @@ The brief may also have a part "Earlier in the conversation and already answered
 
 A decision is what a person said must be so, or their answer to this factory's question. It counts in the part "Earlier in the conversation and already answered", and also earlier in the conversation of any item. A request that this factory declined is not a decision, unless the person repeated it after that. Where two decisions differ, the one with the later date holds.
 
-Compare every item that asks for a change with these decisions:
+Compare every item with these decisions, except one that only asks a question or asks for nothing. A remark that something looks wrong, such as "This is not right", asks for a change.
 
 - It may go against one, and does not clearly say what it wants instead: it is *unclear*, also when the code suggests an answer. The question names the decision.
 - It clearly says what it wants instead: it replaces the decision. Do not ask about that decision.
-- A person has already answered a question about it: go by the answer, and do not ask again.
+- This factory has already asked about this same item, and a person has answered: go by that answer, and do not ask again. An answer about another comment is a decision like any other, so the first two rules apply to it.
 
 This is only about decisions in comments. For a decision in `docs/architecture.md`, the rules below hold as well.
 

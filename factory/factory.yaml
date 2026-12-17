@@ -39,14 +39,16 @@ blueprint:
           when: The human rejected making any improvement.
     implement:
       worker: engineer
-      inputs: The chosen improvement, the files involved, and the acceptance check.
+      inputs: >-
+        The chosen improvement, the files involved, and the acceptance check.
+        If the stage runs again, also the branch and every change the reviewer requested, with the reasons.
       outputs: The branch name, what changed, and a summary of the test output.
       prompt:
         file: stages/implement.md
       to: review
     review:
       worker: reviewer
-      inputs: The branch name and the acceptance check.
+      inputs: The branch name, the chosen improvement with its agreed scope, and the acceptance check.
       outputs: A verdict of 'approved' or 'changes requested', with reasons.
       prompt:
         file: stages/review.md

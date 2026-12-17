@@ -98,7 +98,7 @@ These rules keep that possible:
 A *scope* is the blueprint or one nested in it. Its *driver* is the run of the scope's worker. A *run* is one worker's session with its sandbox and volume.
 
 - **One run per worker per scope.** Stages with the same worker share its conversation and checkout, also across a loop. Entering a nested scope again reuses its runs.
-- **Workers share no files.** Work passes between them as git branches and as the text of stage outputs. The driver writes a brief for another worker's stage and gets the result back. It is asked for the stage's inputs and not for what to do, because a worker may follow its brief over its stage's prompt. A stage with no inputs, and one made of smaller stages, has only the brief to go by, so there the driver does say what to do.
+- **Workers share no files.** Work passes between them as git branches and as the text of stage outputs. The driver writes a brief for another worker's stage and gets the result back. It is asked for the stage's inputs, and why a stage runs again, but not for what to do, because a worker may follow its brief over its stage's prompt. A stage with no inputs, and one made of smaller stages, has only the brief to go by, so there the driver does say what to do.
 - **Decisions are constrained answers.** The control service checks each one against the declared choices. A missing or invalid answer is asked for once more, and then the task fails.
 - **There is no implicit fallback.** When no transition holds, the task is blocked until a human routes or cancels it.
 - **A gate stops every sandbox of the task.** The driver judges whether the human's answer is enough. If it is not, the gate stays open with a follow-up question.

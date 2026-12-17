@@ -51,6 +51,7 @@ describe("prompts", () => {
   test("briefRequest leaves how to do a stage to the stage, unless the brief is all the reader gets", () => {
     expect(p.briefRequest(impl)).toMatch(/every one of these inputs in full/);
     expect(p.briefRequest(impl)).not.toMatch(/what to do/);
+    expect(p.briefRequest(impl)).toMatch(/why it runs again: what was found, asked for or failed/);
     for (const s of [nested, leaf("x", "engineer", [], { inputs: undefined })]) expect(p.briefRequest(s)).toMatch(/what to do/);
   });
   test("scopeReport", () => {
