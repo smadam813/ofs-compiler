@@ -362,6 +362,49 @@ describe("the round limit", () => {
       expect(await last(e)).toEqual(["blocked", "Round 2 of 1"]);
     });
 
+    test("does not make an earlier task free that answered its comments", async () => {
+      const e = env();
+      await e.settle();
+      e.reply("comment-1");
+      e.say(2);
+      await e.settle();
+      e.reply("comment-2", "question");
+      e.say(3);
+      await e.settle();
+      expect(await e.tasks()).toHaveLength(3);
+      expect(await last(e)).toEqual(["done", "Round 2 of 3"]);
+    });
+
+    test("uses one if it answered what an earlier task held back or asked about", async () => {
+      const e = env({ pulls: [pull({ comments: [by("me", 1), by("me", 2)] })] });
+      await e.settle();
+      e.reply("comment-2", "question");
+      e.say(3);
+      await e.settle();
+      e.reply("comment-1");
+      e.reply("comment-2");
+      e.reply("comment-3", "question");
+      e.say(4);
+      await e.settle();
+      expect(await e.tasks()).toHaveLength(3);
+      expect(await last(e)).toEqual(["done", "Round 2 of 3"]);
+    });
+
+    test("uses no round when the question's thread is resolved instead", async () => {
+      const thread = { resolved: false, path: "a.ts", line: 1, comments: [by("me", 2)] };
+      const e = env({
+        maxRounds: 1, pulls: [pull({ comments: [by("me", 1)], threads: [thread] })],
+        automations: [automation(trigger(), trigger({ event: "pull_request_review_submitted" }))],
+      });
+      await e.settle();
+      thread.comments.push(by("me", 3, withMarker("Which one?", { type: "reply", factory: "f", item: "thread-2", kind: "question" })));
+      thread.resolved = true;
+      e.say(4);
+      await e.settle();
+      expect(await e.tasks()).toHaveLength(2);
+      expect(await last(e)).toEqual(["done", "Round 1 of 1"]);
+    });
+
     test("uses one if it did not finish", async () => {
       const e = env({ maxRounds: 1 });
       e.channel.on("stage", "fix", boom, boom);

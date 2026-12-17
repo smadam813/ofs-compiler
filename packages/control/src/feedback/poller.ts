@@ -134,9 +134,10 @@ export class FeedbackPoller {
 }
 
 /**
- * How many rounds these tasks used. A finished one that only asked a question used none: the next task starts
- * only after a new comment. But a worker that posts without the marker looks like a person too, so no more
- * than `max` of them are free. Held-back items are in the next task as well, and that one's answers are not this one's.
+ * How many rounds these tasks used. A finished one used none if one of its items has a question and it answered
+ * none itself: it asked, or still waits for a person, and the next task starts only after a new comment. But what a
+ * worker posts without the marker looks like a person's comment too, so no more than `max` of them are free.
+ * An item that a later task includes was still open after this one, so an answer to it is the later one's.
  */
 function roundsUsed(counted: FeedbackTask[], replies: { item: string; kind: ReplyKind }[], max: number): number {
   const onlyAsked = counted.filter((t) => {

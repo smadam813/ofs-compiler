@@ -4,7 +4,7 @@ import type { ResolvedFactory } from "@ofsc/shared";
 export interface Limits { visitsPerStage: number; visitsPerTask: number; harnessTurns: number; turnTimeoutMs: number; readyTimeoutMs: number }
 export interface Config {
   databaseUrl: string; factoryDir: string; apiPort: number; agentPort: number; limits: Limits;
-  /** Feedback tasks per pull request that start by themselves. */
+  /** Feedback rounds per pull request that start by themselves. */
   maxFeedbackRounds: number;
   githubPollMs: number;
 }

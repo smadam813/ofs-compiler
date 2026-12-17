@@ -87,7 +87,7 @@ It also posts a comment when a task stops early or finishes without answering so
 - `./factory route <id> <stage>` runs a stage again, for example `answer_feedback` if the replies are missing.
 - If the reason is a limit on visits, the stage does not run again until the limit is higher. Set the variable that the reason names in `.env`, run `./factory up`, then `retry`.
 
-The first three tasks for a pull request start by themselves. Tasks that only asked you a question do not count, up to three of them. Each later one waits for `./factory retry <id>`, and is dropped if nothing is left to answer before that.
+The first three tasks for a pull request start by themselves. Tasks that only asked you something, or still waited for your answer, do not count, up to three of them. Each later one waits for `./factory retry <id>`, and is dropped if nothing is left to answer before that.
 
 To take a pull request back, remove the label. At the next check the factory cancels its task, also one that is running. What it has already pushed or posted stays.
 
@@ -95,7 +95,7 @@ Two optional variables in `.env` change the defaults:
 
 | Name | Default | Value |
 | --- | --- | --- |
-| `OFS_MAX_FEEDBACK_ROUNDS` | 3 | Tasks for one pull request that start by themselves, and how many that only asked a question are not counted |
+| `OFS_MAX_FEEDBACK_ROUNDS` | 3 | Tasks for one pull request that start by themselves, and how many that only asked or waited are not counted |
 | `OFS_GITHUB_POLL_SECONDS` | 60 | Seconds between checks of GitHub, at least 15 |
 
 If nothing happens, `docker compose logs control` in the built folder shows whether GitHub refused a request.
