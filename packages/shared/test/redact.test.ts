@@ -27,7 +27,7 @@ test("a value of six characters or more is replaced at every occurrence", () => 
   expect(redact("ghp_abcdef123456, then ghp_abcdef123456, then ghp_abcdef123456")).toBe("***, then ***, then ***");
 });
 
-test("a name missing from env is skipped, and two names sharing one value redact it once", () => {
+test("a name missing from env is skipped, and a value shared by two names is still redacted", () => {
   const redact = redactor({ A: "shared-value", B: "shared-value" }, ["MISSING", "A", "B"]);
   expect(redact("shared-value stays: MISSING")).toBe("*** stays: MISSING");
 });
