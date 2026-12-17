@@ -152,6 +152,133 @@ describe("starting a task", () => {
   });
 });
 
+describe("a task that has not started", () => {
+  /** A queued task for comment 1, behind one that occupies the only slot. */
+  async function queued(e: Env) {
+    const b = await busy(e);
+    await e.poller.check();
+    return { release: b.release, task: async () => (await e.tasks())[1]! };
+  }
+  const thread = (id: number) => ({ resolved: false, path: "a.ts", line: 1, comments: [by("me", id)] });
+
+  test("gets an edited comment, a moved head commit, and loses a resolved thread, with no new item", async () => {
+    const e = env({ pulls: [pull({ comments: [by("me", 1)], threads: [thread(2)] })], automations: [automation(trigger(), trigger({ event: "pull_request_review_submitted" }))] });
+    const q = await queued(e);
+    e.pr.comments[0]!.body = "edited text";
+    await e.poller.check();
+    expect((await q.task()).prompt).toContain("edited text");
+    expect((await q.task()).prompt).not.toContain("text 1");
+    e.pr.headCommit = "moved";
+    await e.poller.check();
+    expect((await q.task()).prompt).toContain("Head commit: moved");
+    e.pr.threads[0]!.resolved = true;
+    await e.poller.check();
+    expect(await q.task()).toMatchObject({ status: "queued", source: { items: ["comment-1"] } });
+    expect((await q.task()).prompt).not.toContain("thread-2");
+    expect((await q.task()).prompt).toContain("Round 1 of 3");
+    q.release();
+    await e.engine.idle();
+  });
+
+  test("is not written when nothing changed", async () => {
+    const e = env();
+    const q = await queued(e);
+    const write = vi.spyOn(e.store, "updateTask");
+    await e.poller.check();
+    expect(write).not.toHaveBeenCalled();
+    q.release();
+    await e.engine.idle();
+  });
+
+  test("is released when no item is open any more, and the comment counts as new if it is opened again", async () => {
+    const e = env();
+    const q = await queued(e);
+    e.pr.comments[0]!.seen = true;
+    await e.poller.check();
+    expect(await q.task()).toMatchObject({ status: "cancelled", source: { released: true } });
+    e.pr.comments[0]!.seen = false;
+    await e.poller.check();
+    const [, , again, ...rest] = await e.tasks();
+    expect(rest).toEqual([]);
+    expect(again!.prompt).toContain("Round 1 of 3");
+    q.release();
+    await e.engine.idle();
+    expect(e.channel.calls.filter((c) => c.stage === "fix")).toHaveLength(1);
+    expect(e.source.posted).toEqual([]);
+  });
+
+  test("held at the round limit, is kept up to date too, and its release gives the round back without a comment", async () => {
+    const e = env({ maxRounds: 1 });
+    await e.settle();
+    e.reply("comment-1");
+    e.say(2);
+    await e.settle();
+    e.pr.comments.find((c) => c.id === 2)!.body = "edited text";
+    await e.settle();
+    expect((await e.tasks())[1]).toMatchObject({ status: "blocked", prompt: expect.stringContaining("edited text") });
+    expect(e.source.posted).toHaveLength(1);
+    e.pr.comments = e.pr.comments.filter((c) => c.id !== 2);
+    await e.settle();
+    expect((await e.tasks())[1]).toMatchObject({ status: "cancelled", source: { released: true } });
+    e.say(3);
+    await e.settle();
+    expect((await e.tasks())[2]!.prompt).toContain("Round 2 of 1");
+  });
+
+  test("that reached the round limit and is released in the same check is not reported as stopped", async () => {
+    const e = env({ maxRounds: 1 });
+    await e.settle();
+    e.reply("comment-1");
+    e.say(2);
+    await e.poller.check();
+    e.pr.comments.find((c) => c.id === 2)!.seen = true;
+    await e.settle();
+    expect((await e.tasks())[1]).toMatchObject({ status: "cancelled" });
+    expect(e.source.posted).toEqual([]);
+  });
+
+  test("but starts after the read, is left alone", async () => {
+    const e = env();
+    const q = await queued(e);
+    const before = await q.task();
+    const h = hold();
+    e.channel.on("stage", "fix", h.reply);
+    e.pr.comments[0]!.seen = true;
+    e.source.afterRead = async () => { e.source.afterRead = null; q.release(); await h.begun; };
+    await e.poller.check();
+    expect(await q.task()).toMatchObject({ status: "running", prompt: before.prompt, source: before.source });
+    h.release();
+    await e.engine.idle();
+  });
+
+  test("of another automation is not touched", async () => {
+    const e = env({
+      pulls: [pull({ comments: [by("me", 1)], reviews: [by("me", 2)] })],
+      automations: [automation(trigger()), { ...automation(trigger({ event: "pull_request_review_submitted" })), name: "other" }],
+    });
+    const b = await busy(e);
+    await e.poller.check();
+    const other = (await e.tasks())[2];
+    expect(other!.source!.automation).toBe("other");
+    e.pr.comments[0]!.seen = true;
+    await e.poller.check();
+    expect((await e.tasks())[1]).toMatchObject({ status: "cancelled", source: { automation: "fb", released: true } });
+    expect((await e.tasks())[2]).toEqual(other);
+    b.release();
+    await e.engine.idle();
+  });
+
+  test("a running task is not stopped when its last item is answered", async () => {
+    const e = env();
+    const h = await held(e);
+    e.reply("comment-1");
+    await e.poller.check();
+    expect((await e.tasks())[0]).toMatchObject({ status: "running", source: { released: false } });
+    h.release();
+    await e.engine.idle();
+  });
+});
+
 describe("the round limit", () => {
   test("the fourth task is blocked and gets one stop comment, and no comment of the factory counts as feedback", async () => {
     const e = env({ maxRounds: 3 });
@@ -237,14 +364,83 @@ describe("reporting how a task ended", () => {
     expect((await e.tasks())[1]!.source!.items).toEqual(["comment-2"]);
   });
 
-  test("while a question is open, a finished task's unanswered item is not reported", async () => {
-    const e = env({ pulls: [pull({ comments: [by("me", 1), by("me", 2)] })] });
-    await e.settle();
-    e.reply("comment-2", "question");
-    await e.settle();
-    await e.settle();
-    expect(e.source.posted).toEqual([]);
-    expect((await e.tasks())[0]).toMatchObject({ source: { reported: expect.any(String) } });
+  describe("while a question is open", () => {
+    /** A finished task that asked about a thread and so held back comment 1. No check has seen the question yet. */
+    async function asked() {
+      const e = env({
+        pulls: [pull({ comments: [by("me", 1)], threads: [{ resolved: false, path: "a.ts", line: 1, comments: [by("me", 2)] }] })],
+        automations: [automation(trigger(), trigger({ event: "pull_request_review_submitted" }))],
+      });
+      await e.settle();
+      const [thread] = e.pr.threads;
+      thread!.comments.push(by("me", 3, withMarker("Which one?", { type: "reply", factory: "f", item: "thread-2", kind: "question" })));
+      return { ...e, thread: thread! };
+    }
+
+    test("a held-back comment is not missed, and the task is looked at again later", async () => {
+      const e = await asked();
+      await e.settle();
+      await e.settle();
+      expect(await e.tasks()).toHaveLength(1);
+      expect(e.source.posted).toEqual([]);
+      expect((await e.tasks())[0]).toMatchObject({ status: "done", source: { reported: null } });
+    });
+
+    test.each([["before a check has seen the question", 0], ["later", 2]])("a reply to it %s starts the next task, and nothing is reported as missed", async (_when, checks) => {
+      const e = await asked();
+      for (let i = 0; i < checks; i++) await e.settle();
+      e.thread.comments.push(by("me", 4));
+      const h = await held(e);
+      const second = (await e.tasks())[1]!;
+      expect(second.source!.items).toEqual(["thread-4", "comment-1"]);
+      // While the next task runs and answers one item after the other, the old one has missed nothing.
+      await e.poller.check();
+      e.thread.comments.push(by("me", 5, withMarker("Done.", { type: "reply", factory: "f", item: "thread-4", kind: "answer" })));
+      await e.poller.check();
+      e.reply("comment-1");
+      h.release();
+      await e.engine.idle();
+      await e.settle();
+      await e.settle();
+      expect(e.source.posted).toEqual([]);
+      expect(await e.tasks()).toHaveLength(2);
+      for (const t of await e.tasks()) expect(t.source!.reported).toBe(t.queuedAt);
+    });
+
+    test("resolving its thread instead reports the held-back comment, once", async () => {
+      const e = await asked();
+      await e.settle();
+      e.thread.resolved = true;
+      await e.settle();
+      await e.settle();
+      expect(e.texts()).toEqual([`Task ${(await e.tasks())[0]!.id} finished without answering:\n- https://x/1`]);
+      expect(await e.tasks()).toHaveLength(1);
+    });
+
+    test("of two finished tasks, only the later one is blamed for an item in both", async () => {
+      const e = env({ pulls: [pull({ comments: [by("me", 1), by("me", 2)] })] });
+      await e.settle();
+      e.reply("comment-2", "question");
+      e.say(3);
+      await e.settle();
+      await e.settle();
+      expect((await e.tasks()).map((t) => [t.status, t.source!.reported])).toEqual([["done", null], ["done", null]]);
+      e.reply("comment-2");
+      e.reply("comment-3");
+      await e.settle();
+      await e.settle();
+      expect(e.texts()).toEqual([`Task ${(await e.tasks())[1]!.id} finished without answering:\n- https://x/1`]);
+    });
+
+    test("a task that stopped is still reported", async () => {
+      const e = env({ pulls: [pull({ comments: [by("me", 1), by("me", 2)] })] });
+      e.channel.on("stage", "fix", boom, boom);
+      await e.settle();
+      e.reply("comment-2", "question");
+      await e.settle();
+      await e.settle();
+      expect(e.texts()).toEqual([expect.stringContaining("is failed")]);
+    });
   });
 
   test("a comment that cannot be posted is posted at the next check", async () => {
@@ -445,5 +641,18 @@ describe("when it checks", () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(e.source.reads).toHaveLength(1);
     expect(await e.tasks()).toEqual([]);
+  });
+
+  test("a stop during a report ends the check before it creates a task", async () => {
+    const e = env();
+    await e.settle();
+    e.reply("comment-1");
+    e.say(2);
+    const setReported = e.engine.setReported.bind(e.engine);
+    let stopping = Promise.resolve();
+    e.engine.setReported = async (...args) => { stopping = e.poller.stop(); await setReported(...args); };
+    await e.poller.check();
+    await stopping;
+    expect((await e.tasks()).map((t) => t.source!.reported)).toEqual([expect.any(String)]);
   });
 });

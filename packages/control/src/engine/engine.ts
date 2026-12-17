@@ -95,16 +95,29 @@ export class Engine {
     });
   }
 
-  /** Brings a task that has not started up to date. False, and no change, when the task has started or has ended. */
+  /**
+   * Brings a task that has not started up to date, and writes nothing if it is. False, and no change, when the task has
+   * started or has ended.
+   */
   replacePending(id: number, prompt: string, items: string[]): Promise<boolean> {
     return this.command(async () => {
       checkPrompt(prompt);
       const task = await this.find(id);
       const source = sourceOf(task);
-      if ((task.status !== "blocked" && task.status !== "queued") || task.cursor !== null) return false;
-      // The driver's run is created, and given the prompt, before the first cursor is stored.
-      if ((await this.store.listRuns(id)).length > 0) return false;
+      if (!(await this.isPending(task))) return false;
+      if (task.prompt === prompt && source.items.join() === items.join()) return true;
       await this.store.updateTask(id, { prompt, source: { ...source, items } });
+      return true;
+    });
+  }
+
+  /** Cancels and releases a task that has not started. False, and no change, when the task has started or has ended. */
+  releasePending(id: number): Promise<boolean> {
+    return this.command(async () => {
+      const task = await this.find(id);
+      const source = { ...sourceOf(task), released: true };
+      if (!(await this.isPending(task))) return false;
+      await this.stop(id, { source });
       return true;
     });
   }
@@ -301,6 +314,13 @@ export class Engine {
     const task = await this.store.getTask(id);
     if (!task) throw new EngineError("not_found", `There is no task ${id}.`);
     return task;
+  }
+
+  /** On the chain: whether the task is unfinished and no worker was given its prompt. */
+  private async isPending(task: Task): Promise<boolean> {
+    if (isOver(task) || task.status === "running" || task.cursor !== null) return false;
+    // The driver's run is created, and given the prompt, before the first cursor is stored.
+    return (await this.store.listRuns(task.id)).length === 0;
   }
 
   /**

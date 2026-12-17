@@ -506,16 +506,66 @@ describe("Engine", () => {
       expect(await e.store.getTask(first.id)).toMatchObject({ status: "done", prompt: "p", source });
     });
 
-    test("replacePending refuses a task that was requeued after it had started", async () => {
+    test("replacePending with what the task has already is true, and writes nothing", async () => {
+      const e = env(BP);
+      const t = await e.engine.submitFor(pending("wait"));
+      const write = vi.spyOn(e.store, "updateTask");
+      expect(await e.engine.replacePending(t.id, "p", ["thread-1"])).toBe(true);
+      expect(write).not.toHaveBeenCalled();
+      expect(await e.engine.replacePending(t.id, "p", ["thread-2"])).toBe(true);
+      expect(await e.engine.replacePending(t.id, "q", ["thread-2"])).toBe(true);
+      expect(write).toHaveBeenCalledTimes(2);
+    });
+
+    test("releasePending cancels and releases a queued and a blocked task, which then never run", async () => {
+      const e = env(BP);
+      const { h } = await held(e);
+      const queued = await e.engine.submitFor(pending());
+      const blocked = await e.engine.submitFor(pending("wait"));
+      for (const t of [queued, blocked]) {
+        expect(await e.engine.releasePending(t.id)).toBe(true);
+        expect(await e.store.getTask(t.id)).toMatchObject({ status: "cancelled", source: { ...source, released: true } });
+      }
+      h.release();
+      await e.engine.idle();
+      expect(e.channel.calls).toHaveLength(1);
+    });
+
+    test("a task that a restart interrupted before any worker got its prompt has not started", async () => {
+      const e = env(BP);
+      const t = await e.store.createTask("p", { source, status: "running" });
+      await e.engine.recover();
+      expect(await e.engine.replacePending(t.id, "q", ["x"])).toBe(true);
+      expect(await e.store.getTask(t.id)).toMatchObject({ status: "interrupted", prompt: "q", source: { items: ["x"] } });
+      expect(await e.engine.releasePending(t.id)).toBe(true);
+      expect(await e.store.getTask(t.id)).toMatchObject({ status: "cancelled", source: { released: true } });
+    });
+
+    test("releasePending leaves a running task and a done one alone", async () => {
+      const e = env(BP);
+      const { t, h } = await held(e);
+      const running = await e.store.getTask(t.id);
+      expect(await e.engine.releasePending(t.id)).toBe(false);
+      expect(await e.store.getTask(t.id)).toEqual(running);
+      h.release();
+      await e.engine.idle();
+      const done = await e.store.getTask(t.id);
+      expect(done!.status).toBe("done");
+      expect(await e.engine.releasePending(t.id)).toBe(false);
+      expect(await e.store.getTask(t.id)).toEqual(done);
+    });
+
+    test("a task that had started and waits to run again is neither replaced nor released", async () => {
       const e = env(BP);
       const { t: first, h } = await held(e);
-      // Both were retried behind the held task: one stopped at a stage, the other after its driver got the prompt but before its cursor was stored.
+      // Built by hand, as a retry behind the held task leaves them: one had stopped at a stage, the other after its driver got the prompt but before its cursor was stored.
       const atStage = await e.store.createTask("p", { source });
       await e.store.updateTask(atStage.id, { cursor: { scope: [], stage: "fix", phase: "enter", gate: 0 } });
       const opened = await e.store.createTask("p", { source });
       await e.runs.runFor(opened.id, [], "foreman");
       for (const t of [atStage, opened]) {
         expect(await e.engine.replacePending(t.id, "q", ["x"])).toBe(false);
+        expect(await e.engine.releasePending(t.id)).toBe(false);
         expect(await e.store.getTask(t.id)).toMatchObject({ status: "queued", prompt: "p", source });
       }
       h.release();
@@ -591,7 +641,7 @@ describe("Engine", () => {
     test("a task that no pull request started is refused as a conflict and stays as it is", async () => {
       const e = env(BP);
       const t = await e.store.createTask("p", { status: "blocked" });
-      for (const call of [() => e.engine.replacePending(t.id, "q", []), () => e.engine.release(t.id), () => e.engine.setReported(t.id, t.queuedAt)]) {
+      for (const call of [() => e.engine.replacePending(t.id, "q", []), () => e.engine.release(t.id), () => e.engine.releasePending(t.id), () => e.engine.setReported(t.id, t.queuedAt)]) {
         await expect(call()).rejects.toMatchObject({ name: "EngineError", code: "conflict" });
       }
       expect(await e.store.getTask(t.id)).toEqual(t);

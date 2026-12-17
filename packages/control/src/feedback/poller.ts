@@ -87,20 +87,29 @@ export class FeedbackPoller {
   private async checkPullRequest(a: FeedbackAutomation, pr: PullRequest, counted: FeedbackTask[], viewer: string): Promise<void> {
     const { engine, factory, maxRounds } = this.deps;
     const found = findItems(pr, a, { factory, viewer });
+    const open = found.items.filter((i) => i.state !== "answered").map((i) => i.id);
+    const promptFor = (n: number): string => feedbackPrompt(a, pr, found, { n, max: maxRounds });
+
+    // Comes before the reports, so that a task released here is not reported as stopped.
+    const unfinished = counted.find((t) => !isOver(t));
+    /** Whether a task that has not started holds every open item, or is created with them below. */
+    let pending: boolean;
+    if (!unfinished) pending = open.some((id) => !counted.some((t) => t.source.items.includes(id)));
+    else if (open.length === 0) pending = await engine.releasePending(unfinished.id);
+    else pending = await engine.replacePending(unfinished.id, promptFor(counted.length), open);
+
+    const asked = found.items.some((i) => i.state === "asked");
     for (const t of counted) {
-      if (t.source.reported === t.queuedAt || !(t.status === "done" || STOPPED.includes(t.status))) continue;
-      await this.attempt(`${a.name}, reporting task ${t.id}`, () => this.report(t, pr, found.items));
+      if (t.source.reported === t.queuedAt) continue;
+      if (STOPPED.includes(t.status)) {
+        await this.report(a, t, pr, stopNotice(t.id, t.status));
+      } else if (t.status === "done" && !asked) {
+        // While a question is open, the other items are held back on purpose: a later check looks at the task again.
+        await this.report(a, t, pr, pending ? null : missed(t, found.items, counted));
+      }
     }
 
-    const open = found.items.filter((i) => i.state !== "answered").map((i) => i.id);
-    if (open.every((id) => counted.some((t) => t.source.items.includes(id)))) return;
-    const promptFor = (n: number): string => feedbackPrompt(a, pr, found, { n, max: maxRounds });
-    const unfinished = counted.find((t) => !isOver(t));
-    if (unfinished) {
-      // Refused once the task has started: the new items then wait for the next task.
-      await engine.replacePending(unfinished.id, promptFor(counted.length), open);
-      return;
-    }
+    if (unfinished || !pending || this.stopped) return;
     const round = counted.length + 1;
     await engine.submitFor({
       prompt: promptFor(round), stage: a.stage,
@@ -109,22 +118,23 @@ export class FeedbackPoller {
     });
   }
 
-  /** Posts what is due about a task that stopped or finished, and records that this was done. */
-  private async report(t: FeedbackTask, pr: PullRequest, items: FeedbackItem[]): Promise<void> {
+  /** Posts the text, if there is one, about a task that stopped or finished, and records that this was dealt with. */
+  private report(a: FeedbackAutomation, t: FeedbackTask, pr: PullRequest, text: string | null): Promise<void> {
     const { engine, store, source, factory } = this.deps;
-    const now = await store.getTask(t.id);
-    // A person continued, cancelled or deleted it while the pull request was read.
-    if (now?.status !== t.status || now.queuedAt !== t.queuedAt) return;
-    const text = t.status === "done" ? missed(t, items) : stopNotice(t.id, t.status);
-    // The marker keeps the notice from being read as feedback: it is posted with a person's account.
-    if (text !== null) await source.comment(pr.repository, pr.number, withMarker(text, { type: "notice", factory }));
-    await engine.setReported(t.id, t.queuedAt);
+    return this.attempt(`${a.name}, reporting task ${t.id}`, async () => {
+      const now = await store.getTask(t.id);
+      // A person continued, cancelled or deleted it while the pull request was read, or it was released just now.
+      if (now?.status !== t.status || now.queuedAt !== t.queuedAt) return;
+      // The marker keeps the notice from being read as feedback: it is posted with a person's account.
+      if (text !== null) await source.comment(pr.repository, pr.number, withMarker(text, { type: "notice", factory }));
+      await engine.setReported(t.id, t.queuedAt);
+    });
   }
 }
 
-/** Null when nothing was missed. While a question is open, the other items are held back on purpose. */
-function missed(t: FeedbackTask, items: FeedbackItem[]): string | null {
-  if (items.some((i) => i.state === "asked")) return null;
-  const urls = items.filter((i) => i.state === "unanswered" && t.source.items.includes(i.id)).map((i) => i.url);
+/** What a finished task left unanswered and no later one includes. Null when that is nothing. */
+function missed(t: FeedbackTask, items: FeedbackItem[], counted: FeedbackTask[]): string | null {
+  const isLeft = (id: string): boolean => t.source.items.includes(id) && !counted.some((later) => later.id > t.id && later.source.items.includes(id));
+  const urls = items.filter((i) => i.state === "unanswered" && isLeft(i.id)).map((i) => i.url);
   return urls.length > 0 ? missedNotice(t.id, urls) : null;
 }
