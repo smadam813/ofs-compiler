@@ -13,8 +13,8 @@ const FULL = resolve(__dirname, "fixtures/valid-full");
 test("the full fixture checks clean, with exactly the expected warnings", () => {
   const r = check(FULL);
   expect(errorCodes(r.diagnostics)).toEqual([]);
-  expect(warningCodes(r.diagnostics)).toEqual(["OFS250", "OFS251", "OFS252", "OFS253", "OFS254", "OFS257"]);
-  expect(r.resolved!.warnings.map((w) => w.code).sort()).toEqual(["OFS250", "OFS251", "OFS252", "OFS253", "OFS254", "OFS257"]);
+  expect(warningCodes(r.diagnostics)).toEqual(["OFS250", "OFS251", "OFS252", "OFS253", "OFS254", "OFS255", "OFS256", "OFS257"]);
+  expect(r.resolved!.warnings.map((w) => w.code).sort()).toEqual(["OFS250", "OFS251", "OFS252", "OFS253", "OFS254", "OFS255", "OFS256", "OFS257"]);
   expect(Object.keys(r.resolved!.workers).sort()).toEqual(["engineer", "foreman", "reviewer"]);
   expect(r.resolved!.workers.reviewer.harness.extensions.tools).toBeDefined();
   expect(r.resolved!.blueprint!.stages.build.kind).toBe("scope");

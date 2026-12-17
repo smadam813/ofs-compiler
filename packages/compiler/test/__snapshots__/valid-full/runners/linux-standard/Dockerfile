@@ -1,10 +1,10 @@
-FROM node:22-bookworm-slim AS agent
+FROM --platform=linux/arm64 node:22-bookworm-slim AS agent
 WORKDIR /opt/ofs-agent
 COPY --from=runtime agent/ /opt/ofs-agent/
 RUN npm install --omit=dev --no-audit --no-fund \
  && cp "$(command -v node)" /opt/ofs-agent/node
 
-FROM node:22-bookworm
+FROM --platform=linux/arm64 node:22-bookworm
 # Needs GNU coreutils (env -0) and bash; libstdc++6 is what the copied node binary links against.
 
 ARG GH_VERSION=2.62.0
