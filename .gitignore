@@ -4,3 +4,4 @@ build
 *.tsbuildinfo
 dist-runtime
 packages/compiler/schemas
+docs/superpowers/
