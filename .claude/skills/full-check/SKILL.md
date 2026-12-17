@@ -14,9 +14,10 @@ docker run -d --rm --name ofs-full-check-pg -e POSTGRES_USER=ofs -e POSTGRES_PAS
 until docker exec ofs-full-check-pg pg_isready -h 127.0.0.1 -U ofs; do sleep 1; done
 ```
 
-Then build before testing, or the bundle tests are skipped:
+Then lint, and build before testing, or the bundle tests are skipped:
 
 ```bash
+npm run lint
 npm run build
 OFS_TEST_DATABASE_URL=postgres://ofs:ofs@127.0.0.1:55432/ofs npm test
 node packages/compiler/dist/cli.js check factory
