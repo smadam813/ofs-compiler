@@ -117,7 +117,7 @@ Reaching a limit blocks the task instead of failing it, except the time for a sa
 | Harness turns in one turn sent | 100 | `OFS_MAX_HARNESS_TURNS` |
 | Minutes for one turn | 30 | `OFS_TURN_TIMEOUT_MINUTES` |
 | Minutes for a sandbox to become ready | 15 | `OFS_READY_TIMEOUT_MINUTES` |
-| Feedback tasks for one pull request that start by themselves | 3 | `OFS_MAX_FEEDBACK_ROUNDS` |
+| Feedback rounds for one pull request that start by themselves | 3 | `OFS_MAX_FEEDBACK_ROUNDS` |
 | Seconds between checks of GitHub, at least 15 | 60 | `OFS_GITHUB_POLL_SECONDS` |
 
 ### Pull request feedback
@@ -155,7 +155,7 @@ Workers reply with `ofs-reply`, a command in every runner image. It first checks
 - **One unfinished task per pull request and automation.** Until a task has started, each check gives it the current items, texts and head commit. If no item is open any more, the task is released, so it does not count as a round. Once it has started it is left alone, and new items wait for the next one.
 - **Which items a task included is stored with the task.** Cancelling a task therefore does not start it again. Deleting it removes the record, so its unanswered items count as new.
 - **Closing the pull request or removing the label releases its tasks.** An unfinished one is cancelled, also while it runs. Released tasks no longer count: if the pull request comes back, its unanswered items are new and the rounds start again at one.
-- **Each task is a round.** Those after the limit are created as blocked, and each needs a `retry` to run. This ends a loop that no other rule catches, such as a worker that posts without the marker.
+- **Each task is a round, unless it only asked a question.** Tasks after the limit are created as blocked, and each needs a `retry` to run. This ends a loop that no other rule catches, such as a worker that posts without the marker. A finished task that posted a question and no answer uses no round, because a person's reply starts the next one, and a longer discussion would otherwise reach the limit before anything is fixed. But what such a worker posts looks like a person's reply too, so only as many of these tasks are free as the limit allows rounds. This is read from the replies on GitHub, so nothing more is stored.
 
 **What the control service posts.** One comment each time a task becomes blocked, failed or interrupted. It gives the task's number and the command to look at it, but not the reason: the pull request may be public, and the reason may quote a worker. It does not promise that `retry` helps, because that depends on the reason.
 
@@ -188,7 +188,7 @@ What was found by testing version 0.3.347:
 - Not yet exercised for real: MCP servers that take secrets, long sessions, compaction in a full-size window, a review that asks for changes, and a change to production code carried through to a pull request.
 - Answering feedback has been tried on one small pull request, with one author and the local model. This worked: fixing a comment, refusing a wrong one, asking about an unclear one while the others wait, reacting with 👀, stopping at the round limit, continuing with `retry`, and cancelling a task by removing the label while its first stage ran. The factory did not react to its own replies. A task took three to six minutes.
 - Not tried for feedback: several authors or a review bot, a pull request that changes while a task runs, cancelling while replies are posted, the reply "Nothing to change.", a reviewer that rejects a verdict, a stage that runs again after a failure, and whether the token may add the label to a new pull request.
-- A question uses up a round. Two questions and their answers can therefore reach the limit before anything is fixed, and the model may ask again about something that an answer already settled.
+- The model may ask again about something that an answer already settled.
 - A worker follows its brief over its own stage's instructions when the two differ. Say what to do in a text that is passed on, not what to leave out: "none" as the reply text for a comment that asks for nothing became "post no reply", and the reaction was skipped too.
 - When an automation is removed, disabled or no longer covers a repository, its tasks there are neither cancelled nor reported.
 - A feedback task that waits at a gate is not reported on the pull request.

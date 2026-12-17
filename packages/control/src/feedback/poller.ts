@@ -1,8 +1,8 @@
-import { withMarker, type FeedbackAutomation } from "@ofsc/shared";
+import { withMarker, type FeedbackAutomation, type ReplyKind } from "@ofsc/shared";
 import type { Engine } from "../engine/engine.js";
 import type { Task, TaskSource, TaskStatus } from "../records.js";
 import type { Store } from "../store/store.js";
-import { findItems, includes, same, type FeedbackItem } from "./items.js";
+import { findItems, findReplies, includes, same, type FeedbackItem } from "./items.js";
 import type { PullRequest, PullRequestSource } from "./source.js";
 import { feedbackPrompt, missedNotice, stopNotice } from "./text.js";
 
@@ -88,6 +88,7 @@ export class FeedbackPoller {
     const { engine, factory, maxRounds } = this.deps;
     const found = findItems(pr, a, { factory, viewer });
     const open = found.items.filter((i) => i.state !== "answered").map((i) => i.id);
+    const used = roundsUsed(counted, findReplies(pr, { factory, viewer }).map((r) => r.marker), maxRounds);
     const promptFor = (n: number): string => feedbackPrompt(a, pr, found, { n, max: maxRounds });
 
     // Comes before the reports, so that a task released here is not reported as stopped.
@@ -96,7 +97,7 @@ export class FeedbackPoller {
     let pending: boolean;
     if (!unfinished) pending = open.some((id) => !counted.some((t) => t.source.items.includes(id)));
     else if (open.length === 0) pending = await engine.releasePending(unfinished.id);
-    else pending = await engine.replacePending(unfinished.id, promptFor(counted.length), open);
+    else pending = await engine.replacePending(unfinished.id, promptFor(used), open);
 
     const asked = found.items.some((i) => i.state === "asked");
     for (const t of counted) {
@@ -110,11 +111,11 @@ export class FeedbackPoller {
     }
 
     if (unfinished || !pending || this.stopped) return;
-    const round = counted.length + 1;
+    const round = used + 1;
     await engine.submitFor({
       prompt: promptFor(round), stage: a.stage,
       source: { automation: a.name, repository: pr.repository, pullRequest: pr.number, items: open, released: false, reported: null },
-      blocked: round > maxRounds ? `${pr.repository}#${pr.number} reached the limit of ${maxRounds} feedback tasks that start by themselves (OFS_MAX_FEEDBACK_ROUNDS)` : null,
+      blocked: round > maxRounds ? `${pr.repository}#${pr.number} reached the limit of ${maxRounds} feedback rounds that start by themselves (OFS_MAX_FEEDBACK_ROUNDS)` : null,
     });
   }
 
@@ -130,6 +131,20 @@ export class FeedbackPoller {
       await engine.setReported(t.id, t.queuedAt);
     });
   }
+}
+
+/**
+ * How many rounds these tasks used. A finished one that only asked a question used none: the next task starts
+ * only after a new comment. But a worker that posts without the marker looks like a person too, so no more
+ * than `max` of them are free. Held-back items are in the next task as well, and that one's answers are not this one's.
+ */
+function roundsUsed(counted: FeedbackTask[], replies: { item: string; kind: ReplyKind }[], max: number): number {
+  const onlyAsked = counted.filter((t) => {
+    const isLater = (item: string): boolean => counted.some((later) => later.id > t.id && later.source.items.includes(item));
+    const own = replies.filter((r) => t.source.items.includes(r.item));
+    return t.status === "done" && own.some((r) => r.kind === "question") && !own.some((r) => r.kind === "answer" && !isLater(r.item));
+  });
+  return counted.length - Math.min(onlyAsked.length, max);
 }
 
 /** What a finished task left unanswered and no later one includes. Null when that is nothing. */

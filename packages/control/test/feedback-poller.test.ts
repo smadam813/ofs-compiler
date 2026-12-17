@@ -316,6 +316,91 @@ describe("the round limit", () => {
     expect(tasks[1]!.prompt).toContain("Round 2 of 1");
     expect(e.source.posted).toHaveLength(1);
   });
+
+  describe("a task that only asked a question", () => {
+    /** The last task: whether it is held at the limit, and its round. */
+    const last = async (e: Env) => {
+      const t = (await e.tasks()).at(-1)!;
+      return [t.status, /Round \d+ of \d+/.exec(t.prompt)![0]];
+    };
+
+    test("uses no round, and the one that then answers does", async () => {
+      const e = env({ maxRounds: 1, pulls: [pull({ comments: [by("me", 1), by("me", 2)] })] });
+      await e.settle();
+      e.reply("comment-2", "question");
+      e.say(3);
+      await e.settle();
+      expect((await e.tasks())[1]!.source!.items).toEqual(["comment-1", "comment-2", "comment-3"]);
+      expect(await last(e)).toEqual(["done", "Round 1 of 1"]);
+      for (const id of [1, 2, 3]) e.reply(`comment-${id}`);
+      e.say(4);
+      await e.settle();
+      expect(await e.tasks()).toHaveLength(3);
+      expect(await last(e)).toEqual(["blocked", "Round 2 of 1"]);
+    });
+
+    test("uses no round when the answer is in the question's thread", async () => {
+      const thread = { resolved: false, path: "a.ts", line: 1, comments: [by("me", 2)] };
+      const e = env({
+        maxRounds: 1, pulls: [pull({ comments: [by("me", 1)], threads: [thread] })],
+        automations: [automation(trigger(), trigger({ event: "pull_request_review_submitted" }))],
+      });
+      await e.settle();
+      thread.comments.push(by("me", 3, withMarker("Which one?", { type: "reply", factory: "f", item: "thread-2", kind: "question" })), by("me", 4));
+      await e.settle();
+      expect(await e.tasks()).toHaveLength(2);
+      expect(await last(e)).toEqual(["done", "Round 1 of 1"]);
+    });
+
+    test("uses one if it answered another comment too", async () => {
+      const e = env({ maxRounds: 1, pulls: [pull({ comments: [by("me", 1), by("me", 2)] })] });
+      await e.settle();
+      e.reply("comment-1");
+      e.reply("comment-2", "question");
+      e.say(3);
+      await e.settle();
+      expect(await last(e)).toEqual(["blocked", "Round 2 of 1"]);
+    });
+
+    test("uses one if it did not finish", async () => {
+      const e = env({ maxRounds: 1 });
+      e.channel.on("stage", "fix", boom, boom);
+      await e.settle();
+      e.reply("comment-1", "question");
+      await e.engine.cancel((await e.tasks())[0]!.id);
+      e.say(2);
+      await e.settle();
+      expect(await last(e)).toEqual(["blocked", "Round 2 of 1"]);
+    });
+
+    test("is free only as often as the limit, so that a worker that asks and also posts without the marker is stopped", async () => {
+      const e = env({ maxRounds: 2 });
+      for (let id = 1; id <= 4; id++) {
+        await e.settle();
+        expect(await last(e)).toEqual(["done", `Round ${Math.max(1, id - 2)} of 2`]);
+        e.reply(`comment-${id}`, "question");
+        e.say(id + 1);
+      }
+      await e.settle();
+      expect(await e.tasks()).toHaveLength(5);
+      expect(await last(e)).toEqual(["blocked", "Round 3 of 2"]);
+    });
+
+    test("leaves the next task its round while that one waits to start", async () => {
+      const e = env();
+      await e.settle();
+      e.reply("comment-1", "question");
+      const other = await busy(e);
+      e.say(2);
+      await e.poller.check();
+      e.say(3);
+      await e.poller.check();
+      expect((await e.tasks()).at(-1)!.source!.items).toEqual(["comment-1", "comment-2", "comment-3"]);
+      expect(await last(e)).toEqual(["queued", "Round 1 of 3"]);
+      other.release();
+      await e.engine.idle();
+    });
+  });
 });
 
 describe("reporting how a task ended", () => {
