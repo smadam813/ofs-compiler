@@ -76,8 +76,22 @@ describe("the state of an item", () => {
   });
   test("a marker by another account counts for nothing", () => {
     expect(find({ comments: [by("me", 1), marked(2, "comment-1", "answer", "stranger")] })).toMatchObject({ items: [{ id: "comment-1", state: "unanswered", context: [] }], leftOut: 1 });
-    // By a trusted one it is that person's comment, and still answers nothing.
-    expect(states(find({ comments: [by("me", 1), marked(2, "comment-1", "answer", "pal")] }, trusting("me", "pal")))).toEqual([["comment-1", "unanswered"], ["comment-2", "unanswered"]]);
+  });
+  test("what a factory posted with a listed author's account is no feedback, and answers nothing", () => {
+    // The token moved from "me" to "bot": the replies and notices made before are still by "me", who is listed.
+    const now = { factory: "f", viewer: "bot" };
+    const reply = (id: number, item: string) => marked(id, item, "answer", "me");
+    const notice = by("me", 4, withMarker("Stopped.", { type: "notice", factory: "f" }));
+    expect(find({ comments: [by("me", 1), reply(2, "comment-1"), notice, marked(5, "comment-1", "answer", "me", "g")] }, trusting("me"), now))
+      .toMatchObject({ items: [{ id: "comment-1", state: "unanswered", context: [] }], leftOut: 0 });
+    expect(find({ threads: [thread(by("me", 1), reply(2, "thread-1"))] }, trusting("me"), now))
+      .toMatchObject({ items: [{ id: "thread-1", state: "unanswered", context: [] }], leftOut: 0 });
+    expect(find({ threads: [thread(by("me", 1), reply(2, "thread-1"), by("me", 3))] }, trusting("me"), now))
+      .toMatchObject({ items: [{ id: "thread-3", context: [{ text: "text 1" }] }], leftOut: 0 });
+  });
+  test("a person who quotes a reply of another listed account is heard", () => {
+    const quote = marked(1, "comment-9", "answer").body.split("\n").map((l) => `> ${l}`).join("\n");
+    expect(states(find({ comments: [by("me", 2, quote)] }, trusting("me"), { factory: "f", viewer: "bot" }))).toEqual([["comment-2", "unanswered"]]);
   });
   test("another factory's reply answers nothing, is not an item and is not context", () => {
     const other = marked(2, "thread-1", "answer", "me", "g");

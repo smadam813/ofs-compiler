@@ -26,26 +26,29 @@ function trustedAuthors(pr: PullRequest, a: FeedbackAutomation, event: FeedbackE
 /**
  * The feedback in a pull request, answered or not. This is where trust is enforced: what anyone outside
  * a trigger's `authors` wrote is only counted in `leftOut`. The one exception is this factory's own
- * replies, which become context whether or not the viewer is listed.
+ * replies, which become context whether or not the viewer is listed. A comment that ends in a marker is
+ * never feedback, also when a listed author's account posted it: the token may have been theirs before,
+ * or is theirs in another factory.
  */
 export function findItems(pr: PullRequest, a: FeedbackAutomation, who: { factory: string; viewer: string }): { items: FeedbackItem[]; leftOut: number } {
   const items: FeedbackItem[] = [];
   let leftOut = 0;
 
-  /** The text and marker of a comment a factory posted. A marker by any other account means nothing. */
-  const posted = (c: PrComment) => (c.author !== null && same(c.author, who.viewer) ? readMarker(c.body) : null);
-  /** This factory's reply, with what it says. Null for a notice and for another factory's reply. */
+  const isViewer = (c: PrComment): boolean => c.author !== null && same(c.author, who.viewer);
+  /** This factory's reply, with what it says. Null for a notice, for another factory's reply and for a marker by any other account. */
   const replyOf = (c: PrComment): { marker: Reply; entry: ContextEntry } | null => {
-    const p = posted(c);
+    const p = isViewer(c) ? readMarker(c.body) : null;
     if (p?.marker.type !== "reply" || p.marker.factory !== who.factory) return null;
     return { marker: p.marker, entry: { author: c.author!, factory: true, text: p.text } };
   };
-  /** Whether a person wrote it whose feedback counts. Counts it as left out if a stranger did. */
-  const isTrusted = (c: PrComment, authors: string[]): c is Trusted => {
-    if (posted(c) || c.body.trim() === "") return false;   // replying in a thread creates a review with no text
-    if (c.author !== null && includes(authors, c.author)) return true;
-    leftOut++;
-    return false;
+  /** The comments that people wrote whose feedback counts, and how many strangers wrote. What a factory posted is neither. */
+  const sortOut = (comments: PrComment[], authors: string[]): { trusted: Trusted[]; strangers: number } => {
+    const isListed = (c: PrComment): c is Trusted => c.author !== null && includes(authors, c.author);
+    const isPosted = (c: PrComment): boolean => (isViewer(c) || isListed(c)) && readMarker(c.body) !== null;
+    // Replying in a thread creates a review with no text.
+    const written = comments.filter((c) => c.body.trim() !== "" && !isPosted(c));
+    const trusted = written.filter(isListed);
+    return { trusted, strangers: written.length - trusted.length };
   };
 
   // Every reply, wherever it is: a review is answered in the conversation, also when only reviews are followed.
@@ -59,9 +62,11 @@ export function findItems(pr: PullRequest, a: FeedbackAutomation, who: { factory
     });
   };
   const addEach = (prefix: "review" | "comment", comments: PrComment[], authors: string[]): void => {
-    for (const c of comments) {
+    const { trusted, strangers } = sortOut(comments, authors);
+    leftOut += strangers;
+    for (const c of trusted) {
       const id = `${prefix}-${c.id}`;
-      if (isTrusted(c, authors)) add(id, c, null, repliesTo(id).map((r) => r.entry));
+      add(id, c, null, repliesTo(id).map((r) => r.entry));
     }
   };
 
@@ -70,14 +75,15 @@ export function findItems(pr: PullRequest, a: FeedbackAutomation, who: { factory
     addEach("review", pr.reviews, reviewers);
     for (const t of pr.threads) {
       if (t.resolved) continue;
-      const trusted = t.comments.filter((c): c is Trusted => isTrusted(c, reviewers));
+      const { trusted, strangers } = sortOut(t.comments, reviewers);
+      leftOut += strangers;
       const newest = trusted.at(-1);
       if (!newest) continue;
       const context = t.comments.flatMap((c): ContextEntry[] => {
         const reply = replyOf(c);
         if (reply) return [reply.entry];
         if (c === newest || !isOneOf(trusted, c)) return [];
-        return [{ author: c.author, factory: false, text: readMarker(c.body)?.text ?? c.body }];
+        return [{ author: c.author, factory: false, text: c.body }];
       });
       add(`thread-${newest.id}`, newest, t, context);
     }
