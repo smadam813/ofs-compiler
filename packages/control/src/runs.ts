@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { redactor } from "@ofsc/shared";
 import type { ComposeTarget, TurnEvent } from "@ofsc/shared";
 import type { AgentChannel, TurnOutcome, TurnPurpose } from "./agents/channel.js";
 import { EVENT_TEXT_LIMIT, RESULT_TEXT_LIMIT, SetupError, TURN_EVENT_LIMIT } from "./agents/channel.js";
@@ -6,7 +7,7 @@ import type { Limits } from "./config.js";
 import type { FactoryModel } from "./model.js";
 import { scopeKey } from "./records.js";
 import type { Run } from "./records.js";
-import { sandboxName } from "./sandbox/driver.js";
+import { SandboxError, sandboxName } from "./sandbox/driver.js";
 import type { SandboxDriver } from "./sandbox/driver.js";
 import type { SecretProvider } from "./secrets.js";
 import type { Store } from "./store/store.js";
@@ -66,19 +67,24 @@ export class RunService {
     await this.deps.store.updateRun(run.id, { inbox: [...current.inbox, text] });
   }
 
+  /** The returned text has the run's secret values redacted; a string inside `value` does not, so redact one before storing it. */
   async ask<T = undefined>(run: Run, q: Question<T>, signal: AbortSignal): Promise<{ text: string; value: T }> {
     const { store, driver, channel, limits, model } = this.deps;
     if (q.schema && !q.check) throw new Error(`question ${q.purpose}/${q.stage} has a schema but no check`);
+    const redact = this.redactorFor(run);
+    const failed = (message: string): TurnFailed => new TurnFailed(redact(message));
+    const blocked = (message: string): TurnBlocked => new TurnBlocked(redact(message));
     let last: Failure = { kind: "error", message: "no attempt was made", sessionId: null };
 
     for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
       if (signal.aborted) throw new TurnCancelled();
       const current = (await store.getRun(run.id)) ?? run;
-      const log = this.eventLog(current);
+      const log = this.eventLog(current, redact);
       await log.append("turn.started", { runId: current.id, worker: current.worker, purpose: q.purpose, stage: q.stage, attempt });
 
       const finish = async (data: Record<string, unknown>): Promise<void> => {
-        await log.append("turn.finished", { runId: current.id, ...data });
+        const message = typeof data["message"] === "string" ? { message: redact(data["message"]) } : {};
+        await log.append("turn.finished", { runId: current.id, ...data, ...message });
         await log.flush();
       };
 
@@ -86,7 +92,7 @@ export class RunService {
       try {
         const worker = model.factory.workers[current.worker];
         const runner = worker && model.factory.runners[worker.runner];
-        if (!worker || !runner) throw new TurnFailed(`worker ${current.worker} has no known runner`);
+        if (!worker || !runner) throw failed(`worker ${current.worker} has no known runner`);
         await driver.ensure({ name: sandboxName(current.taskId, current.id), owner: ownerOf(current), runner, env: this.sandboxEnv(current) });
         await channel.waitReady(current, limits.readyTimeoutMs, signal);
       } catch (e) {
@@ -95,9 +101,18 @@ export class RunService {
         if (e instanceof SetupError) {
           const message = `setup step ${e.step} failed: ${e.message}`;
           await finish({ ok: false, kind: "setup", message });
-          throw new TurnFailed(`${run.worker} failed at stage ${q.stage}: ${message}`);
+          throw failed(`${run.worker} failed at stage ${q.stage}: ${message}`);
         }
-        throw e;
+        if (e instanceof TurnFailed) { await finish({ ok: false, kind: "error", message: e.message }); throw e; }
+        const message = e instanceof Error ? e.message : String(e);
+        if (e instanceof SandboxError) {
+          const full = `could not start the sandbox: ${message}`;
+          await finish({ ok: false, kind: "error", message: full });
+          throw failed(`${run.worker} failed at stage ${q.stage}: ${full}`);
+        }
+        await finish({ ok: false, kind: "error", message });
+        // Not the original error: its message, and a cause printed with it, could hold a secret.
+        throw new Error(redact(message));
       }
       if (signal.aborted) { await finish({ ok: false, kind: "cancelled", message: "cancelled" }); throw new TurnCancelled(); }
 
@@ -127,7 +142,7 @@ export class RunService {
       if (timedOut) {
         const message = `a turn of ${current.worker} at stage ${q.stage} passed the time limit of ${Math.round(limits.turnTimeoutMs / 60_000)} minutes (OFS_TURN_TIMEOUT_MINUTES)`;
         await finish({ ok: false, kind: "timeout", message });
-        throw new TurnBlocked(message);
+        throw blocked(message);
       }
 
       if (outcome.ok) {
@@ -141,7 +156,7 @@ export class RunService {
         if (acceptable) {
           await this.settleInbox(current.id, sent, outcome.sessionId);
           await finish({ ok: true });
-          return { text: capResult(outcome.text), value };
+          return { text: capResult(redact(outcome.text)), value };
         }
         // The session now holds the notes and the question, so the retry asks again without the notes.
         await this.settleInbox(current.id, sent, outcome.sessionId);
@@ -153,14 +168,19 @@ export class RunService {
       await finish({ ok: false, kind: outcome.kind, message: outcome.message });
       // A cancel the caller asked for was handled above; one nobody asked for is an ordinary failed attempt.
       if (outcome.kind === "max_turns") {
-        throw new TurnBlocked(`${current.worker} used all ${limits.harnessTurns} harness turns at stage ${q.stage} (OFS_MAX_HARNESS_TURNS)`);
+        throw blocked(`${current.worker} used all ${limits.harnessTurns} harness turns at stage ${q.stage} (OFS_MAX_HARNESS_TURNS)`);
       }
       if (outcome.kind === "timeout") {
-        throw new TurnBlocked(`a turn of ${current.worker} at stage ${q.stage} timed out: ${outcome.message}`);
+        throw blocked(`a turn of ${current.worker} at stage ${q.stage} timed out: ${outcome.message}`);
       }
       last = { kind: outcome.kind, message: outcome.message, sessionId: outcome.sessionId };
     }
-    throw new TurnFailed(`${run.worker} failed at stage ${q.stage}: ${last.message}`);
+    throw failed(`${run.worker} failed at stage ${q.stage}: ${last.message}`);
+  }
+
+  /** Replaces the values of this run's secrets in a text the run's model wrote, before the text is stored or reported. */
+  redactorFor(run: Run): (text: string) => string {
+    return redactor(this.sandboxEnv(run), this.secretNames(run));
   }
 
   sandboxEnv(run: Run): Record<string, string> {
@@ -213,7 +233,7 @@ export class RunService {
    * Appends events in order; stream events are queued so the log keeps the order they arrived in. One log serves one turn,
    * and logs at most TURN_EVENT_LIMIT stream events of it.
    */
-  private eventLog(run: Run): { append(type: string, data: Record<string, unknown>): Promise<void>; event(e: TurnEvent): void; flush(): Promise<void> } {
+  private eventLog(run: Run, redact: (text: string) => string): { append(type: string, data: Record<string, unknown>): Promise<void>; event(e: TurnEvent): void; flush(): Promise<void> } {
     let chain: Promise<unknown> = Promise.resolve();
     let firstError: unknown;
     let streamed = 0;
@@ -228,7 +248,7 @@ export class RunService {
       event: (e) => {
         streamed++;
         if (streamed <= TURN_EVENT_LIMIT) {
-          void append("turn.event", { runId: run.id, kind: e.kind, text: e.text.slice(0, EVENT_TEXT_LIMIT) });
+          void append("turn.event", { runId: run.id, kind: e.kind, text: redact(e.text).slice(0, EVENT_TEXT_LIMIT) });
         } else if (streamed === TURN_EVENT_LIMIT + 1) {
           void append("turn.event", { runId: run.id, kind: "info", text: `more than ${TURN_EVENT_LIMIT} events in this turn; the rest were dropped` });
         }

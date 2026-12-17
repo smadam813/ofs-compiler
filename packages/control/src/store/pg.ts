@@ -65,6 +65,9 @@ const MIGRATIONS: string[] = [
   `
   alter table gates add column judged integer not null default 0;
   `,
+  `
+  alter table gates add column announced boolean not null default false;
+  `,
 ];
 
 /** Arbitrary constant: serialises migrate() across processes. */
@@ -124,6 +127,7 @@ const gateOf = (r: Row): Gate => ({
   context: r.context as string,
   answers: r.answers as string[],
   judged: r.judged as number,
+  announced: r.announced as boolean,
   status: r.status as Gate["status"],
 });
 
@@ -155,6 +159,7 @@ const GATE_COLUMNS: Column[] = [
   ["question", "question", false],
   ["answers", "answers", true],
   ["judged", "judged", false],
+  ["announced", "announced", false],
   ["status", "status", false],
 ];
 
@@ -360,7 +365,7 @@ export class PgStore implements Store {
     return gateOf(rows[0]);
   }
 
-  async updateGate(id: number, patch: Partial<Pick<Gate, "question" | "answers" | "judged" | "status">>): Promise<Gate> {
+  async updateGate(id: number, patch: Partial<Pick<Gate, "question" | "answers" | "judged" | "announced" | "status">>): Promise<Gate> {
     return gateOf(await this.update("gates", GATE_COLUMNS, id, patch, "gate"));
   }
 

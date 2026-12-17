@@ -75,3 +75,26 @@ test.each([["a trailing backslash", "node:22\\"], ["a dollar sign", "node:$TAG"]
 test.each(["node:22-bookworm", "ghcr.io/acme/base_img:1.2", "localhost:5000/a/b@sha256:0123abcd", "Debian"])("OFS212: %s passes", (image) => {
   expect(target(RUN("lx", image)).errors).toEqual([]);
 });
+
+const withSecrets = (names: string[]) => ({ "factory.yaml": F + `secrets: [${names.join(", ")}]\n` });
+const withRepos = (repos: string[]) => ({
+  "factory.yaml": F.replace("repositories:\n  - owner: acme\n    name: app\n", "repositories:\n" + repos.map((r) => `  - owner: ${r.split("/")[0]}\n    name: ${r.split("/")[1]}\n`).join("")),
+});
+const diagsOf = (files: Record<string, string | null>) => { const d = new Diagnostics(); checkComposeTarget(resolved(files), d); return d.items.filter((i) => i.severity === "error"); };
+const codes = (files: Record<string, string | null>) => diagsOf(files).map((x) => x.code);
+
+test.each(["OFS_RUN_TOKEN", "OFS_CONTROL_URL", "OFS_DATABASE_URL", "OFS_MAX_VISITS_PER_TASK"])("OFS213: secret %s is refused", (name) => {
+  expect(codes(withSecrets([name]))).toEqual(["OFS213"]);
+});
+test.each(["OFS_MODEL_API_KEY", "OFS_MODEL_BASE_URL", "GITHUB_TOKEN", "OFSX", "MY_OFS_KEY"])("OFS213: secret %s is allowed", (name) => {
+  expect(codes(withSecrets([name]))).toEqual([]);
+});
+test("OFS213: a worker's harness auth secret is checked too", () => {
+  const files = { "workers/foreman/worker.md": "---\nworkerRole: foreman\nharness: { type: claude-code, model: q, auth: { source: secret, secretName: OFS_RUN_TOKEN } }\n---\nF\n" };
+  expect(codes(files)).toEqual(["OFS213"]);
+});
+test("OFS214: repositories that share a checkout folder are refused, once, naming both", () => {
+  const d = diagsOf(withRepos(["x/app", "y/app", "z/x-app"]));
+  expect(d.map((x) => x.code)).toEqual(["OFS214"]); expect(d[0]!.message).toContain("x/app"); expect(d[0]!.message).toContain("z/x-app");
+});
+test("OFS214: repositories with the same name and different owners are fine", () => { expect(codes(withRepos(["x/app", "y/app"]))).toEqual([]); });

@@ -1,12 +1,16 @@
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ResolvedFactory } from "@ofsc/shared";
 import { Diagnostics, type Diagnostic } from "../src/diagnostics.js";
 import { loadFactoryTree } from "../src/load/tree.js";
 import { resolveFactory } from "../src/resolve/index.js";
 import { checkComposeTarget } from "../src/target/compose-check.js";
 import { validateSchemas } from "../src/validate/schema.js";
+
+/** Stand-in runtime bundles, so unit tests do not need `npm run build`. */
+export const FIXTURE_RUNTIME = resolve(dirname(fileURLToPath(import.meta.url)), "fixtures/runtime");
 
 export const MINIMAL: Record<string, string> = {
   "factory.yaml": 'schemaVersion: "0.2.0"\nname: mini\nrepositories:\n  - owner: acme\n    name: app\nworkerDefaults:\n  model: test-model\n',

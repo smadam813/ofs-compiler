@@ -423,9 +423,24 @@ Same container and SDK version, with the slimmed settings from section 9.
 
 This is one run on a tiny project. The review approved on the first round, so the revise loop was not exercised.
 
+### Finish line run (2026-12-16)
+
+This repository's own factory, compiled by `ofsc build` and started with `./factory up` on the owner's Mac, opened a pull request on its own repository: <https://github.com/smadam813/ofs-compiler/pull/3>.
+
+- **Task prompt:** "Find one small improvement to this repository and carry it through to a pull request."
+- **Improvement chosen:** make the compiler's `valid-full` fixture use the six features it left out (runner `arch` and registry credentials; worker `reasoningLevel`, `harness.auth`, `requiredRepos` and `model` shorthand). Eight files under `packages/compiler/test/`, one commit, no production code.
+- **Stages visited:** `pick`, `pick`, `implement`, `review`, `handoff`.
+- **Turns:** 12 (foreman 10, engineer 1, reviewer 1), none failed.
+- **Time:** 15 minutes from submission to done, of which about 12 were the factory working and about 3 were spent waiting at the gate.
+- **Human steps:** the gate was answered twice, and nothing else was needed. The first answer was "another": the factory had proposed a diagnostic that already existed on a local branch. It clones GitHub's `main`, so it cannot see work that has not been pushed.
+- **Defects found in the compiler or runtime:** none.
+- **Check of the pull request:** in a fresh checkout of its branch, `npm ci && npm test` gave 638 passed and 23 skipped. `main` was untouched. One claim in its description is too strong: it says a regression in the `arch` mapping would have passed the whole suite, but `emit.test.ts` already covered that line.
+
+This is one run, and the change it made was small and confined to tests. The reviewer approved on the first round.
+
 ### Still not covered
 
-MCP servers, long sessions, compaction at the real 419,000-token threshold, a revise loop, and a change in a repository of realistic size carried through to a real pull request. The last remains the main risk to the finish line, though the rehearsal lowers it.
+MCP servers, long sessions, compaction at the real 419,000-token threshold, a revise loop, and a change to production code carried through to a pull request.
 
 ## 13. Security notes
 

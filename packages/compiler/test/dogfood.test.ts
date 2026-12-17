@@ -4,6 +4,7 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { build, check } from "../src/compile.js";
+import { FIXTURE_RUNTIME } from "./helpers.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TREE = resolve(repoRoot, "factory");
@@ -26,4 +27,4 @@ test("this repository's factory compiles with no errors and no warnings", () => 
   expect(s.review.worker).toBe("reviewer"); expect(s.review.to.map((e) => e.stage)).toEqual(["implement", "handoff"]);
   expect(s.handoff.worker).toBe("foreman"); expect(s.handoff.to).toEqual([{ stage: "end" }]);
 });
-test("it builds", () => { const out = join(mkdtempSync(join(tmpdir(), "o-")), "b"); expect(build(TREE, out).diagnostics).toEqual([]); expect(existsSync(join(out, "runners/node/Dockerfile"))).toBe(true); });
+test("it builds", () => { const out = join(mkdtempSync(join(tmpdir(), "o-")), "b"); expect(build(TREE, out, { runtimeDir: FIXTURE_RUNTIME }).diagnostics).toEqual([]); expect(existsSync(join(out, "runners/node/Dockerfile"))).toBe(true); });

@@ -118,8 +118,10 @@ async function gates(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
       taskId: p.taskId, visitId: visit.id, stage: cursor.stage, name: def.name, question: def.prompt, context: visit.output ?? "",
     });
   }
-  const opened = (await store.listEvents(p.taskId, 0)).some((e) => e.type === "gate.opened" && e.data["gateId"] === gate.id);
-  if (!opened) await store.appendEvent(p.taskId, "gate.opened", { gateId: gate.id, scope: scopeKey(cursor.scope), stage: cursor.stage, name: def.name });
+  if (!gate.announced) {
+    await store.appendEvent(p.taskId, "gate.opened", { gateId: gate.id, scope: scopeKey(cursor.scope), stage: cursor.stage, name: def.name });
+    await store.updateGate(gate.id, { announced: true });
+  }
   await moveTo(p, { ...cursor, phase: "awaiting" });
   await wait(p);
 }
@@ -136,7 +138,8 @@ async function awaiting(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
 
   const def = stageAt(model, cursor.scope, cursor.stage).gates[cursor.gate];
   if (!def) throw new Error(`stage ${cursor.stage} has no gate at index ${cursor.gate}`);
-  const { value } = await p.deps.runs.ask(await driverRun(p, cursor.scope), {
+  const driver = await driverRun(p, cursor.scope);
+  const { value } = await p.deps.runs.ask(driver, {
     purpose: "gate_answer", stage: cursor.stage, prompt: gateAnswerQuestion(def, gate.question, answer),
     schema: GATE_ANSWER_SCHEMA, check: asGateAnswer,
   }, p.signal);
@@ -147,7 +150,8 @@ async function awaiting(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
     await moveTo(p, { ...cursor, phase: "gates", gate: cursor.gate + 1 });
     return;
   }
-  await store.updateGate(gate.id, { judged: gate.answers.length, ...(value.followUp !== "" ? { question: value.followUp } : {}) });
+  const followUp = p.deps.runs.redactorFor(driver)(value.followUp);
+  await store.updateGate(gate.id, { judged: gate.answers.length, ...(followUp !== "" ? { question: followUp } : {}) });
   await wait(p);
 }
 
@@ -191,7 +195,8 @@ async function chooseEdge(p: Pass, cursor: Cursor, edges: ResolvedEdge[]): Promi
     purpose: "transition", stage: cursor.stage, prompt: transitionQuestion(cursor.stage, edges),
     schema: transitionSchema(edges), check: (v) => asTransition(v, edges),
   }, p.signal);
-  return value;
+  // The reason is the model's own text, stored in the event log and possibly in the task's status.
+  return { target: value.target, reason: p.deps.runs.redactorFor(driver)(value.reason) };
 }
 
 /** The nested scope reached end: its driver reports the wrapper's outputs, which go to the parent driver. */

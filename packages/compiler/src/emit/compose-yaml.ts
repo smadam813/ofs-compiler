@@ -29,6 +29,7 @@ export function renderComposeYaml(f: ResolvedFactory): string {
         `./workers:${FACTORY_DIR}/workers:ro`,
         `./${COMPOSE_TARGET_FILE}:${FACTORY_DIR}/${COMPOSE_TARGET_FILE}:ro`,
       ],
+      healthcheck: { test: ["CMD", "ofs-ctl", "status"], interval: "2s", timeout: "5s", retries: 30 },
       depends_on: { postgres: { condition: "service_healthy" } },
       restart: "unless-stopped",
       networks: ["ofs", "db"],
@@ -37,7 +38,7 @@ export function renderComposeYaml(f: ResolvedFactory): string {
   for (const name of runnersInUse(f)) {
     const r = slug(name);
     services[`runner-${r}`] = {
-      build: { context: `./runners/${r}` },
+      build: { context: `./runners/${r}`, additional_contexts: { runtime: "./runtime" } },
       image: runnerImage(f, name),
       profiles: ["runners"],
       networks: ["ofs"],

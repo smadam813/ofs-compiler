@@ -7,11 +7,14 @@
   },
   "main": "dist/index.js",
   "files": [
-    "dist"
+    "dist",
+    "dist-runtime",
+    "schemas"
   ],
   "dependencies": {
     "@ofsc/shared": "*",
     "ajv": "^8.20.0",
     "yaml": "^2.9.1"
-  }
+  },
+  "types": "dist/index.d.ts"
 }

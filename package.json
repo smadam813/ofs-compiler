@@ -6,7 +6,7 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "tsc -b packages/shared packages/compiler packages/control packages/agent",
+    "build": "tsc -b packages/shared packages/compiler packages/control packages/agent && node scripts/prepare-compiler.mjs",
     "test": "vitest run"
   },
   "engines": {
@@ -14,6 +14,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "rolldown": "1.4.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }

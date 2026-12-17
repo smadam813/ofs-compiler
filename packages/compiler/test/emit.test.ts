@@ -1,20 +1,23 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import YAML from "yaml";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { Diagnostics } from "../src/diagnostics.js";
+import { AGENT_NODE_IMAGE, GITHUB_CLI_SHA256 } from "../src/emit/runner-dockerfile.js";
+import { renderControlDockerfile } from "../src/emit/control-dockerfile.js";
+import { RUNTIME_FILES } from "../src/emit/runtime.js";
 import { checkOutDir, emitCompose, renderComposeTarget, renderComposeYaml, renderEnvExample, renderRunnerDockerfile, renderWrapper } from "../src/emit/index.js";
 import { loadFactoryTree } from "../src/load/tree.js";
 import { resolveFactory } from "../src/resolve/index.js";
 import { validateSchemas } from "../src/validate/schema.js";
-import { MINIMAL, listFiles, resolved, writeTree } from "./helpers.js";
+import { FIXTURE_RUNTIME, MINIMAL, listFiles, resolved, writeTree } from "./helpers.js";
 
 function rebuildInto(out: string, files: Record<string, string | null>): string {
   const diags = new Diagnostics();
   const tree = loadFactoryTree(writeTree(files), diags);
   validateSchemas(tree, diags);
-  emitCompose(resolveFactory(tree), tree, out);
+  emitCompose(resolveFactory(tree), tree, out, FIXTURE_RUNTIME);
   return out;
 }
 const build = (files: Record<string, string | null>): string => rebuildInto(mkdtempSync(join(tmpdir(), "ofsc-out-")), files);
@@ -24,6 +27,7 @@ test("the folder layout", () => {
                       "skills/notes/SKILL.md": "---\nname: notes\ndescription: n\n---\nBody\n", "skills/notes/assets/data.bin": "\u0000\u0001" });
   expect(listFiles(out)).toEqual([".env.example", "README.md", "compose.target.json", "compose.yaml", "factory", "factory.resolved.json",
     "runners/lx/Dockerfile", "runners/ofsc-default/Dockerfile",
+    "runtime/Dockerfile", "runtime/agent/agent.js", "runtime/agent/package.json", "runtime/control/ctl.js", "runtime/control/main.js", "runtime/control/package.json",
     "workers/dev/skills/notes/SKILL.md", "workers/dev/skills/notes/assets/data.bin",
     "workers/foreman/skills/notes/SKILL.md", "workers/foreman/skills/notes/assets/data.bin"]);
   expect(readFileSync(join(out, "workers/dev/skills/notes/assets/data.bin"))).toEqual(Buffer.from("\u0000\u0001"));
@@ -38,7 +42,7 @@ test("compose.yaml", () => {
   expect(c.services.control.env_file).toEqual([".env"]);
   expect(c.services.control.volumes).toEqual(["/var/run/docker.sock:/var/run/docker.sock", "./factory.resolved.json:/ofs/factory.resolved.json:ro", "./workers:/ofs/workers:ro", "./compose.target.json:/ofs/compose.target.json:ro"]);
   expect(c.services.postgres.image).toBe("postgres:17");
-  expect(c.services["runner-node-22"]).toMatchObject({ image: "ofs-my-factory-runner-node-22", build: { context: "./runners/node-22" }, profiles: ["runners"] });
+  expect(c.services["runner-node-22"]).toMatchObject({ image: "ofs-my-factory-runner-node-22", build: { context: "./runners/node-22", additional_contexts: { runtime: "./runtime" } }, profiles: ["runners"] });
   for (const [k, s] of Object.entries<any>(c.services)) if (k.startsWith("runner-")) expect(s.networks).toEqual(["ofs"]);
 });
 test("postgres is on the db network only, with credentials and a health check", () => {
@@ -78,10 +82,10 @@ test("only runners in use get an image; no default when every worker has a runne
 });
 test("runner Dockerfile", () => {
   const df = renderRunnerDockerfile({ name: "lx", os: "linux", arch: "aarch64", image: "node:22-bookworm", setupCommands: [], computerUse: false });
-  expect(df.split("\n")[0]).toBe("FROM --platform=linux/arm64 node:22-bookworm");
+  expect(df).toContain("\nFROM --platform=linux/arm64 node:22-bookworm\n");
   expect(df).toMatch(/apt-get install[^\n]*\bgit\b/); expect(df).toContain("/usr/local/bin/gh");
-  expect(df).toMatch(/useradd[^\n]*\bofs\b/); expect(df.trimEnd().split("\n").at(-1)).toBe("USER ofs");
-  expect(renderRunnerDockerfile({ name: "d", os: "linux", image: "debian:bookworm", setupCommands: [], computerUse: false }).split("\n")[0]).toBe("FROM debian:bookworm");
+  expect(df).toMatch(/useradd[^\n]*\bofs\b/); expect(df.trimEnd().split("\n").at(-3)).toBe("USER ofs");
+  expect(renderRunnerDockerfile({ name: "d", os: "linux", image: "debian:bookworm", setupCommands: [], computerUse: false }).split("\n").filter((l) => l.startsWith("FROM "))).toEqual([`FROM ${AGENT_NODE_IMAGE} AS agent`, "FROM debian:bookworm"]);
 });
 test(".env.example", () => expect(renderEnvExample(resolved({ "factory.yaml": MINIMAL["factory.yaml"] + "secrets: [ZED, ALPHA]\n" })).split("\n").filter((l) => l && !l.startsWith("#")))
   .toEqual(["OFS_MODEL_BASE_URL=", "OFS_MODEL_API_KEY=", "GITHUB_TOKEN=", "ALPHA=", "ZED="]));
@@ -122,7 +126,7 @@ test("symbolic links in a skill are skipped", () => {
   const outside = mkdtempSync(join(tmpdir(), "outside-")); writeFileSync(join(outside, "secret.txt"), "s");
   symlinkSync(outside, join(root, "skills/notes/linkdir")); symlinkSync(join(outside, "secret.txt"), join(root, "skills/notes/link.txt"));
   const diags = new Diagnostics(); const tree = loadFactoryTree(root, diags);
-  const out = mkdtempSync(join(tmpdir(), "ofsc-out-")); emitCompose(resolveFactory(tree), tree, out);
+  const out = mkdtempSync(join(tmpdir(), "ofsc-out-")); emitCompose(resolveFactory(tree), tree, out, FIXTURE_RUNTIME);
   expect(listFiles(out).filter((p) => p.startsWith("workers/foreman/"))).toEqual(["workers/foreman/skills/notes/SKILL.md", "workers/foreman/skills/notes/real.txt"]);
 });
 test("a worker-scoped skill replaces the factory-wide one", () => {
@@ -160,6 +164,7 @@ test("a rebuild keeps the operator's top-level .env and removes stale files", ()
   expect(existsSync(join(out, "runners/x"))).toBe(false);
 });
 test("the README says a rebuild keeps .env", () => expect(readFileSync(join(build({}), "README.md"), "utf8")).toMatch(/rebuild keeps `\.env`/));
+test("the README says to run up again after a rebuild", () => expect(readFileSync(join(build({}), "README.md"), "utf8")).toMatch(/After a rebuild, run `\.\/factory up` again/));
 test("workers/ exists even when no worker has skills", () => {
   const out = build({}); expect(statSync(join(out, "workers")).isDirectory()).toBe(true);
 });
@@ -177,4 +182,52 @@ test.skipIf(!caseInsensitiveTmp)("checkOutDir: a path that differs only in case 
   expect(checkOutDir(root, join(upper, "build"), d)).toBe(false); expect(d.items.map((i) => i.code)).toEqual(["OFS300"]);
   const d2 = new Diagnostics();
   expect(checkOutDir(root, upper, d2)).toBe(false); expect(d2.items.map((i) => i.code)).toEqual(["OFS300"]);
+});
+
+test("the emitted runtime folder is the bundles plus a Dockerfile", () => {
+  const out = build({}); for (const f of RUNTIME_FILES) expect(readFileSync(join(out, "runtime", f))).toEqual(readFileSync(join(FIXTURE_RUNTIME, f)));
+  expect(readdirSync(join(out, "runtime")).sort()).toEqual(["Dockerfile", "agent", "control"]);
+});
+test("the control image runs the bundle and has ofs-ctl on its path", () => {
+  const d = renderControlDockerfile();
+  expect(d.startsWith("FROM node:22-bookworm-slim\n")).toBe(true);
+  expect(d).toContain("COPY control/ /opt/ofs-control/"); expect(d).toContain("/usr/local/bin/ofs-ctl"); expect(d).toContain('CMD ["node", "/opt/ofs-control/main.js"]');
+  expect(d).not.toContain("agent");
+});
+test("the control service has a health check that asks its own API", () => {
+  expect(YAML.parse(renderComposeYaml(resolved({}))).services.control.healthcheck).toEqual({ test: ["CMD", "ofs-ctl", "status"], interval: "2s", timeout: "5s", retries: 30 });
+});
+test("the README no longer says the runtime is missing, and says how to remove volumes", () => {
+  const readme = readFileSync(join(build({}), "README.md"), "utf8");
+  expect(readme).not.toContain("supplied by the build"); expect(readme).toContain("docker volume ls -q --filter label=ofs.project=ofs-");
+});
+
+describe("runner image starts the agent", () => {
+  const d = renderRunnerDockerfile({ name: "u", os: "linux", image: "ubuntu:24.04", arch: "aarch64", setupCommands: [], computerUse: false });
+  test("the agent is installed in its own stage, for the runner's platform", () => {
+    expect(d.startsWith("FROM --platform=linux/arm64 node:22-bookworm-slim AS agent\n")).toBe(true);
+    expect(d).toContain("COPY --from=runtime agent/ /opt/ofs-agent/"); expect(d).toContain("npm install --omit=dev --no-audit --no-fund");
+    expect(d).toContain("FROM --platform=linux/arm64 ubuntu:24.04\n"); expect(d).toContain("COPY --from=agent /opt/ofs-agent /opt/ofs-agent");
+  });
+  test("a runner with no arch has no platform on either FROM", () => {
+    const n = renderRunnerDockerfile({ name: "u", os: "linux", image: "ubuntu:24.04", setupCommands: [], computerUse: false });
+    expect(n).not.toContain("--platform");
+  });
+  test("the image clears the base entry point and starts the agent as the ofs user", () => {
+    expect(d.trimEnd().split("\n").slice(-4)).toEqual(["WORKDIR /ofs", "USER ofs", "ENTRYPOINT []", 'CMD ["/opt/ofs-agent/node", "/opt/ofs-agent/agent.js"]']);
+  });
+  test("the final stage runs the copied node binary, so a base with too old a C library fails the build", () => {
+    expect(d.indexOf("RUN /opt/ofs-agent/node --version")).toBeGreaterThan(d.indexOf("COPY --from=agent"));
+  });
+  test("the final stage installs what the copied node binary links against", () => { expect(d).toMatch(/apt-get install[^\n]*\blibstdc\+\+6\b/); });
+  test("the GitHub CLI download is checked against a pinned checksum", () => {
+    for (const sum of Object.values(GITHUB_CLI_SHA256)) { expect(sum).toMatch(/^[0-9a-f]{64}$/); expect(d).toContain(sum); }
+    expect(d).toContain("sha256sum -c -"); expect(d).not.toMatch(/curl[^\n]*\|\s*tar/);
+    expect(d).toContain("ofsc: no pinned GitHub CLI checksum for architecture");
+  });
+  test("a base image without apt-get stops the build with a clear message", () => {
+    expect(d).toContain("ofsc: runner base images must be Debian or Ubuntu");
+    expect(d.indexOf("command -v apt-get")).toBeLessThan(d.indexOf("apt-get update"));
+  });
+  test("the Dockerfile says what it relies on", () => { expect(d).toContain("# Needs GNU coreutils (env -0) and bash"); });
 });
