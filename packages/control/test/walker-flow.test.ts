@@ -37,6 +37,16 @@ describe("walk", () => {
     expect(second!.prompt).toBe(stageTurn(stagesOf(root, "b"), null));
   });
 
+  test("a task with a stage enters there after the same opening, and the start edges are not consulted", async () => {
+    const root = scope("foreman", [{ stage: "a", when: "x" }, { stage: "fix", when: "y" }], [leaf("a", "foreman", "end"), leaf("fix", "foreman", "end")]);
+    const env = setup(root);
+    const t = await env.store.createTask("THE PROMPT", { stage: "fix", status: "running" });
+    expect((await env.go(t.id)).status).toBe("done");
+    expect(await env.visits(t.id)).toEqual([{ scope: "", stage: "fix", n: 1 }]);
+    expect(env.channel.calls.map((c) => `${c.purpose}:${c.stage}`)).toEqual(["stage:fix"]);
+    expect(env.channel.calls[0]!.prompt).toBe([rootOpening("THE PROMPT", root), stageTurn(stagesOf(root, "fix"), null)].join("\n\n"));
+  });
+
   test("a stage staffed by another worker asks the driver for a brief, then gives the child the stage prompt and that brief", async () => {
     const root = scope("foreman", "a", [leaf("a", "dev", "end")]);
     const env = setup(root, ["dev"]);

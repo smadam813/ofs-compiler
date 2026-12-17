@@ -24,7 +24,7 @@ export class MemoryStore implements Store {
   private gates = new Map<number, Gate>();
   private events = new Map<number, TaskEvent[]>();
 
-  async createTask(prompt: string): Promise<Task> {
+  async createTask(prompt: string, extra: Partial<Pick<Task, "stage" | "source" | "status" | "reason">> = {}): Promise<Task> {
     const now = new Date().toISOString();
     const task: Task = {
       id: this.nextId++,
@@ -33,9 +33,12 @@ export class MemoryStore implements Store {
       cursor: null,
       reason: null,
       result: null,
+      stage: null,
+      source: null,
       createdAt: now,
       queuedAt: now,
     };
+    apply(task, extra);
     this.tasks.set(task.id, task);
     return copy(task);
   }
@@ -51,7 +54,7 @@ export class MemoryStore implements Store {
 
   async updateTask(
     id: number,
-    patch: Partial<Pick<Task, "status" | "cursor" | "reason" | "result" | "queuedAt">>,
+    patch: Partial<Pick<Task, "prompt" | "status" | "cursor" | "reason" | "result" | "source" | "queuedAt">>,
   ): Promise<Task> {
     const t = must(this.tasks.get(id), "task", id);
     apply(t, patch);

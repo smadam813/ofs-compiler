@@ -1,5 +1,5 @@
 import pg from "pg";
-import type { Cursor, Gate, Run, Task, TaskEvent, Visit } from "../records.js";
+import type { Cursor, Gate, Run, Task, TaskEvent, TaskSource, Visit } from "../records.js";
 import type { Store } from "./store.js";
 
 /** Ordered. Never edit an entry that has shipped; append a new one. */
@@ -68,6 +68,10 @@ const MIGRATIONS: string[] = [
   `
   alter table gates add column announced boolean not null default false;
   `,
+  `
+  alter table tasks add column stage text;
+  alter table tasks add column source jsonb;
+  `,
 ];
 
 /** Arbitrary constant: serialises migrate() across processes. */
@@ -92,6 +96,8 @@ const taskOf = (r: Row): Task => ({
   cursor: (r.cursor as Cursor | null) ?? null,
   reason: (r.reason as string | null) ?? null,
   result: (r.result as string | null) ?? null,
+  stage: (r.stage as string | null) ?? null,
+  source: (r.source as TaskSource | null) ?? null,
   createdAt: iso(r.created_at),
   queuedAt: iso(r.queued_at),
 });
@@ -140,10 +146,12 @@ const eventOf = (r: Row): TaskEvent => ({
 });
 
 const TASK_COLUMNS: Column[] = [
+  ["prompt", "prompt", false],
   ["status", "status", false],
   ["cursor", "cursor", true],
   ["reason", "reason", false],
   ["result", "result", false],
+  ["source", "source", true],
   ["queuedAt", "queued_at", false],
 ];
 const RUN_COLUMNS: Column[] = [
@@ -268,11 +276,12 @@ export class PgStore implements Store {
     }
   }
 
-  async createTask(prompt: string): Promise<Task> {
+  async createTask(prompt: string, extra: Partial<Pick<Task, "stage" | "source" | "status" | "reason">> = {}): Promise<Task> {
     const now = new Date();
     const row = await this.one(
-      "insert into tasks (prompt, status, created_at, queued_at) values ($1, 'queued', $2, $2) returning *",
-      [prompt, now],
+      `insert into tasks (prompt, status, reason, stage, source, created_at, queued_at)
+       values ($1, $2, $3, $4, $5::jsonb, $6, $6) returning *`,
+      [prompt, extra.status ?? "queued", extra.reason ?? null, extra.stage ?? null, param(extra.source ?? null, true), now],
       "task",
       0,
     );
@@ -290,7 +299,7 @@ export class PgStore implements Store {
 
   async updateTask(
     id: number,
-    patch: Partial<Pick<Task, "status" | "cursor" | "reason" | "result" | "queuedAt">>,
+    patch: Partial<Pick<Task, "prompt" | "status" | "cursor" | "reason" | "result" | "source" | "queuedAt">>,
   ): Promise<Task> {
     return taskOf(await this.update("tasks", TASK_COLUMNS, id, patch, "task"));
   }

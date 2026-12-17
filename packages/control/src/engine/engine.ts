@@ -1,7 +1,7 @@
 import { driverOf, scopeAt } from "../model.js";
 import { routedNote } from "../prompts.js";
 import { scopeKey } from "../records.js";
-import type { Gate, Run, Task, TaskEvent, TaskStatus, Visit } from "../records.js";
+import type { Gate, Run, Task, TaskEvent, TaskSource, TaskStatus, Visit } from "../records.js";
 import { ObservedStore } from "../store/observed.js";
 import { walk } from "./walker.js";
 import type { WalkerDeps } from "./walker.js";
@@ -28,7 +28,17 @@ const RESTARTED = "the control service restarted";
 const STOPPED = "the walk stopped without finishing the task";
 
 const isBlank = (text: string): boolean => text.trim() === "";
+const isOver = (task: Task): boolean => task.status === "done" || task.status === "cancelled";
 const list = (items: readonly string[]): string => items.join(", ");
+
+function checkPrompt(prompt: string): void {
+  if (isBlank(prompt)) throw new EngineError("invalid", "A task needs a prompt with some text in it; this one is empty.");
+}
+
+function sourceOf(task: Task): TaskSource {
+  if (!task.source) throw new EngineError("conflict", `Task ${task.id} was not created for a pull request.`);
+  return task.source;
+}
 
 /**
  * Queues tasks, walks one at a time and carries out the human's commands. Commands and decisions to start the next
@@ -62,10 +72,58 @@ export class Engine {
 
   submit(prompt: string): Promise<Task> {
     return this.command(async () => {
-      if (isBlank(prompt)) throw new EngineError("invalid", "A task needs a prompt with some text in it; this one is empty.");
+      checkPrompt(prompt);
       const task = await this.store.createTask(prompt);
       await this.store.appendEvent(task.id, "task.submitted", { prompt });
       return task;
+    });
+  }
+
+  /** Creates a task for feedback on a pull request. With a text in `blocked` it starts as blocked for that reason, and only a retry lets it run. */
+  submitFor(t: { prompt: string; stage: string; source: TaskSource; blocked: string | null }): Promise<Task> {
+    return this.command(async () => {
+      checkPrompt(t.prompt);
+      const stages = Object.keys(this.deps.model.root.stages);
+      if (!stages.includes(t.stage)) {
+        throw new EngineError("invalid", `A task cannot start at "${t.stage}": the top-level blueprint has no such stage. Its stages: ${list(stages)}.`);
+      }
+      const held = t.blocked === null ? {} : { status: "blocked" as const, reason: t.blocked };
+      const task = await this.store.createTask(t.prompt, { stage: t.stage, source: t.source, ...held });
+      await this.store.appendEvent(task.id, "task.submitted", { prompt: t.prompt });
+      if (t.blocked !== null) await this.store.appendEvent(task.id, "task.status", held);
+      return task;
+    });
+  }
+
+  /** Brings a task that has not started up to date. False, and no change, when the task has started or has ended. */
+  replacePending(id: number, prompt: string, items: string[]): Promise<boolean> {
+    return this.command(async () => {
+      checkPrompt(prompt);
+      const task = await this.find(id);
+      const source = sourceOf(task);
+      if ((task.status !== "blocked" && task.status !== "queued") || task.cursor !== null) return false;
+      // The driver's run is created, and given the prompt, before the first cursor is stored.
+      if ((await this.store.listRuns(id)).length > 0) return false;
+      await this.store.updateTask(id, { prompt, source: { ...source, items } });
+      return true;
+    });
+  }
+
+  /** Marks the task as released and cancels it if it is unfinished. A task that finishes meanwhile is only marked. */
+  release(id: number): Promise<void> {
+    return this.command(async () => {
+      const task = await this.find(id);
+      const source = { ...sourceOf(task), released: true };
+      if (!isOver(task) && (await this.stop(id, { source })).status === "cancelled") return;
+      await this.store.updateTask(id, { source });
+    });
+  }
+
+  /** Records that the stop or finish of the task's pass queued at `queuedAt` was dealt with. */
+  setReported(id: number, queuedAt: string): Promise<void> {
+    return this.command(async () => {
+      const source = sourceOf(await this.find(id));
+      await this.store.updateTask(id, { source: { ...source, reported: queuedAt } });
     });
   }
 
@@ -89,7 +147,7 @@ export class Engine {
       if (isBlank(text)) throw new EngineError("invalid", `The answer to task ${id}'s gate "${gate.name}" is empty; give it some text.`);
       await this.store.updateGate(gate.id, { answers: [...gate.answers, text] });
       await this.store.appendEvent(id, "gate.answered", { gateId: gate.id });
-      return this.requeue(id);
+      return this.requeue(task);
     });
   }
 
@@ -123,7 +181,7 @@ export class Engine {
       const d = driverOf(model, cursor.scope);
       await runs.note(await runs.runFor(id, d.scope, d.worker), routedNote(stage));
       await this.store.updateTask(id, { cursor: { scope: cursor.scope, stage, phase: "enter", gate: 0 } });
-      return this.requeue(id);
+      return this.requeue(task);
     });
   }
 
@@ -134,31 +192,19 @@ export class Engine {
       if (!retryable.includes(task.status)) {
         throw new EngineError("conflict", `Task ${id} is ${task.status}, so it cannot be retried. Retry is accepted for a task that is ${list(retryable)}.`);
       }
-      return this.requeue(id);
+      return this.requeue(task);
     });
   }
 
   cancel(id: number): Promise<Task> {
     return this.command(async () => {
       const task = await this.find(id);
-      if (task.status === "done" || task.status === "cancelled") {
+      if (isOver(task)) {
         throw new EngineError("conflict", `Task ${id} is ${task.status}, so it cannot be cancelled. Cancel is accepted for a task that is not done or cancelled.`);
       }
-      // The walk must have returned before the status is written, so no in-flight pass can overwrite it.
-      const w = this.walking;
-      if (w && w.taskId === id) {
-        w.abort.abort();
-        await w.returned;
-        this.walking = null;
-        // The walk may have finished the task while it was being stopped; a finished task stays finished.
-        const after = await this.find(id);
-        if (after.status === "done") {
-          throw new EngineError("conflict", `Task ${id} finished while it was being cancelled, so it stays done.`);
-        }
-      }
-      const cancelled = await this.setStatus(id, "cancelled", null);
-      await this.deps.runs.destroyAll(id);
-      return cancelled;
+      const stopped = await this.stop(id);
+      if (stopped.status === "done") throw new EngineError("conflict", `Task ${id} finished while it was being cancelled, so it stays done.`);
+      return stopped;
     });
   }
 
@@ -257,11 +303,32 @@ export class Engine {
     return task;
   }
 
-  private async requeue(id: number): Promise<Task> {
-    return this.setStatus(id, "queued", null, { queuedAt: new Date().toISOString() });
+  /**
+   * On the chain, for an unfinished task: ends its walk if it has one, cancels it and removes its sandboxes. `extra` is
+   * written together with the status. The walk may finish the task while it is being stopped; a finished task stays as it is.
+   */
+  private async stop(id: number, extra: Partial<Pick<Task, "source">> = {}): Promise<Task> {
+    // The walk must have returned before the status is written, so no in-flight pass can overwrite it.
+    const w = this.walking;
+    if (w && w.taskId === id) {
+      w.abort.abort();
+      await w.returned;
+      this.walking = null;
+      const after = await this.find(id);
+      if (after.status === "done") return after;
+    }
+    const cancelled = await this.setStatus(id, "cancelled", null, extra);
+    await this.deps.runs.destroyAll(id);
+    return cancelled;
   }
 
-  private async setStatus(id: number, status: TaskStatus, reason: string | null, extra: { queuedAt?: string } = {}): Promise<Task> {
+  /** The new stamp is always later than the task's last one, whatever the clock says. */
+  private async requeue(task: Task): Promise<Task> {
+    const queuedAt = new Date(Math.max(Date.now(), Date.parse(task.queuedAt) + 1)).toISOString();
+    return this.setStatus(task.id, "queued", null, { queuedAt });
+  }
+
+  private async setStatus(id: number, status: TaskStatus, reason: string | null, extra: Partial<Pick<Task, "queuedAt" | "source">> = {}): Promise<Task> {
     const task = await this.store.updateTask(id, { ...extra, status, reason });
     await this.store.appendEvent(id, "task.status", { status, ...(reason !== null ? { reason } : {}) });
     return task;

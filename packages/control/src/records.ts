@@ -18,6 +18,20 @@ export interface Cursor {
   gate: number;
 }
 
+/** The pull request feedback a task was created for. */
+export interface TaskSource {
+  automation: string;
+  /** "owner/name" */
+  repository: string;
+  pullRequest: number;
+  /** Ids of the items the task includes. */
+  items: string[];
+  /** The pull request was taken back or closed: the task no longer counts. */
+  released: boolean;
+  /** queuedAt of the last stop or finish that was dealt with. */
+  reported: string | null;
+}
+
 export interface Task {
   id: number;
   prompt: string;
@@ -25,7 +39,11 @@ export interface Task {
   cursor: Cursor | null;
   reason: string | null;
   result: string | null;
+  /** Where the task enters the root scope; null means the blueprint's start. */
+  stage: string | null;
+  source: TaskSource | null;
   createdAt: string;
+  /** Rises every time the task is queued again, so it also tells one stop of the task from the next. */
   queuedAt: string;
 }
 

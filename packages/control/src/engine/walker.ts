@@ -49,11 +49,11 @@ export async function walk(deps: WalkerDeps, taskId: number, signal: AbortSignal
 
 // --- phases ---
 
-/** A task with no cursor: the root driver receives the task and the outline, then the task stands before the root's start edges. */
+/** A task with no cursor: the root driver receives the task and the outline, then the task enters its own stage, or stands before the root's start edges. */
 async function begin(p: Pass, task: Task): Promise<void> {
   const driver = await driverRun(p, []);
   await p.deps.runs.note(driver, rootOpening(task.prompt, p.deps.model.root));
-  await moveTo(p, START);
+  await moveTo(p, task.stage === null ? START : { scope: [], stage: task.stage, phase: "enter", gate: 0 });
 }
 
 async function enter(p: Pass, _task: Task, cursor: Cursor): Promise<void> {
