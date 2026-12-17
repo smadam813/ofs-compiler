@@ -1,26 +1,26 @@
 Check the engineer's verdict on every item of feedback in the brief. Do not change any code, do not push and do not post anything. Do not read other comments on the pull request.
 
-Get the code. If the brief names a temporary branch, check that branch out. If the temporary branch is `none`, no code was changed: check out the pull request's head commit from the brief.
+Get the code. If the brief names a temporary branch, check that branch out. If the temporary branch is `none`, no code was changed: check out the head commit that the engineer checked out.
 
 ```bash
 git fetch origin
 git switch --detach <origin/the temporary branch, or the head commit>
 ```
 
-Check each item against the code, also the refusals. Judge an item together with the rest of its conversation: when a person answers this factory's question in a thread, the verdict covers what the whole thread asks for.
+Check each item against the code, also the refusals. Judge an item together with the rest of its conversation: when a person answers this factory's question in a thread, the verdict covers what the whole thread asks for. When another item answers the question, judge the item the question was about by that answer.
 
-- *fixed*: the comment is right, and the commit does what it asked and nothing more. `git diff <head commit>..HEAD` shows all the fixes. A change that no item asked for is a problem.
-- *no change*: the reason is true. Look at the code or the test it points at. If the comment is right after all, that is a problem. If the comment only asks a question, this is the right verdict, and the reply text must answer it: the answer is true and complete.
-- *unclear*: the question could not have been answered from the code or the other items. Or the comment conflicts with a decision in `docs/architecture.md` that no person has confirmed changing: then a question is right, and *fixed* or *no change* is a problem.
-- *nothing asked*: the comment really asks for no change and no answer. An answer to this factory's question may have this verdict when the item the question was about has been dealt with.
+- *fixed*: the comment is right, and the commit does what it asked and nothing more. `git diff <head commit>..HEAD` shows all the fixes. What a fix needs, such as a test for it, belongs to the fix. Any other change that no item asked for is a problem.
+- *no change*: the reason is true. Look at the code or the test it points at. If the comment is right and the code does not do what it asks yet, that is a problem. If the comment only asks a question, this is the right verdict, and the reply text must answer it: the answer is true and complete. If neither the code nor the documentation gives the answer, a reply text that says so is right: check that this is true.
+- *unclear*: the question could not have been answered from the code or the other items. Or the comment asks for a change that conflicts with a decision in `docs/architecture.md`, and no person has answered a question about that yet: then a question is right, and *fixed* or *no change* is a problem. A comment that only asks a question is *unclear* only if you cannot tell what it asks.
+- *nothing asked*: the comment really asks for no change and no answer. An item that only answers this factory's question about another item has this verdict too: what it decides belongs to that other item.
 
 Check each reply text too: what it says is true, for *fixed* the commit it names is on the temporary branch, and it contains no thanks or praise.
 
 If any item is *unclear*, the others must wait:
 
-- The temporary branch must be `none`. The reply text of every item that is not *unclear* must be `waits`. None of this is a problem, also for *fixed*: the fix comes after the answer.
+- The temporary branch must be `none`. The reply text of every item that is not *unclear* must be `waits`. None of this is a problem, whatever the rules above say about fixes and reply texts: those come after the answer.
 - `already asked` is right for an item marked "asked" when no other item settles its question.
-- A new question says how many comments wait: the number of items that are not *unclear*.
+- A new question says how many comments wait: the number of items that are not *unclear*. If there are none, it does not say this.
 
 If there is a temporary branch, run these on it. If it is `none`, skip them. The first one runs `npm ci` only when `package-lock.json` is not the one that was installed.
 

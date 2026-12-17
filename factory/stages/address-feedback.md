@@ -24,10 +24,10 @@ Read every item before you change anything. Act only on the items in the brief, 
 | --- | --- | --- |
 | *fixed* | The comment asks for a change, and is right. | The commit and what it changed, and what shows that it works |
 | *no change* | The comment is wrong, already handled, or asks for something that is not needed. Or it only asks a question, such as "Why is this 60 seconds?". | The technical reason, or the full answer to the question, pointing at code or a test |
-| *unclear* | You cannot act on it without guessing, and the code does not settle it. Or it conflicts with a decision in `docs/architecture.md` that no person has confirmed changing. | One question |
+| *unclear* | You cannot act on it without guessing, and neither the code nor the other items settle it. Or it asks for a change that conflicts with a decision in `docs/architecture.md`, and no person has answered a question about that yet: then no other verdict is right. | One question |
 | *nothing asked* | It asks for no change and no answer, such as "LGTM". | none |
 
-A comment that only asks a question is never *unclear* for that reason: answer it. If neither the code nor the documentation gives the answer, say so in the reply text and do not guess.
+A comment that only asks a question is *unclear* only if you cannot tell what it asks. Otherwise answer it. If neither the code nor the documentation gives the answer, say so in the reply text and do not guess.
 
 An item marked "asked" has a question from this factory that is still open. Look for the answer in the other items:
 
