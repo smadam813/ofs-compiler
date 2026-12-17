@@ -60,6 +60,8 @@ test("filter problems: kinds, keys and values; none for an automation that does 
   const f = factory([]);
   expect(filterProblems(t({ labels: ["a"], authors: ["b"], x: 1, repos: ["acme/zzz", "acme/app"] }), f)).toEqual([
     { trigger: 0, key: "x", kind: "unsupported" }, { trigger: 0, key: "repos", kind: "undeclared", value: "acme/zzz" }]);
+  // GitHub ignores case in repository names, and so does the runtime.
+  expect(filterProblems(t({ labels: ["a"], authors: ["b"], repos: ["Acme/APP"] }), f)).toEqual([]);
   expect(filterProblems(t({ labels: "a", authors: { in: ["b"], not_in: ["c"] } }), f)).toEqual([
     { trigger: 0, key: "labels", kind: "unsupported" }, { trigger: 0, key: "authors", kind: "unsupported" }]);
   expect(filterProblems(t({ labels: [""], authors: [] }), f)).toEqual([

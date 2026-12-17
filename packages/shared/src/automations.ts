@@ -45,7 +45,7 @@ export function filterProblems(a: ResolvedAutomation, f: ResolvedFactory): Filte
       const list = listOf(t.filter[key]);
       if (list === null) out.push({ trigger, key, kind: "unsupported" });
       else if (key === "repos") {
-        for (const value of list) if (!declared.includes(value)) out.push({ trigger, key, kind: "undeclared", value });
+        for (const value of list) if (!declared.some((d) => d.toLowerCase() === value.toLowerCase())) out.push({ trigger, key, kind: "undeclared", value });
       } else if (list.length === 0) out.push({ trigger, key, kind: "missing" });
     }
   });
