@@ -67,6 +67,6 @@ test("what was left out is counted, never shown", () => {
   for (const s of ["evil", "stranger", pr.title]) expect(t).not.toContain(s);
 });
 test("the notices", () => {
-  expect(stopNotice(12, "blocked")).toBe("The factory stopped working on this feedback. Task 12 is blocked. `./factory status 12` shows why, and `./factory retry 12` continues it.");
+  expect(stopNotice(12, "blocked")).toBe("The factory stopped working on this feedback. Task 12 is blocked. `./factory status 12` shows why.");
   expect(missedNotice(12, ["https://x/1", "https://x/2"])).toBe("Task 12 finished without answering:\n- https://x/1\n- https://x/2");
 });

@@ -42,8 +42,11 @@ test("its feedback stages are entered only by the pr-feedback automation", () =>
   ]);
   expect(s.answer_feedback.to).toEqual([
     { stage: "address_feedback", when: "The pull request's branch had moved, so nothing was posted." },
+    { stage: "answer_feedback", when: "Something failed before every reply was posted." },
     { stage: "end", when: "The feedback was answered, or the pull request was closed." },
   ]);
+  // The foreman picks an edge by comparing the stage's output with these sentences.
+  for (const e of s.answer_feedback.to.slice(0, 2)) expect(s.answer_feedback.outputs).toContain(`'${e.when}'`);
   const others = Object.values(s).filter((x) => !own.includes(x.name));
   expect([...f.blueprint!.start, ...others.flatMap((x) => x.to)].filter((e) => own.includes(e.stage))).toEqual([]);
   const followed = { repositories: ["smadam813/ofs-compiler"], labels: ["factory"], authors: ["smadam813"] };

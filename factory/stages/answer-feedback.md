@@ -1,6 +1,15 @@
 Post the replies that the reviewer approved. Change no code and write no new replies: use the verdicts and reply texts from the brief as they are.
 
-Answer only with the command `ofs-reply`, never with `gh`, whatever the `factory:receiving-code-review` skill says. `gh` is only for step 1. Do the steps in this order.
+Answer only with the command `ofs-reply`, never with `gh`, whatever the `factory:receiving-code-review` skill says. `gh` is only for step 1.
+
+Do the steps in this order. If this stage runs again because something failed, do them all again: what was already pushed or posted is skipped.
+
+If a command fails, run it once more. If it fails again:
+
+- In step 1, 2 or 3: post nothing and do no further step.
+- In step 4: go on with the other items, and skip step 5.
+
+In both cases your output starts with `Something failed before every reply was posted.`, and then says what failed.
 
 ## 1. Stop if the pull request is closed
 
@@ -10,7 +19,7 @@ gh pr view <number> --repo <owner>/<name> --json state --jq .state
 
 - It prints `OPEN`: go on.
 - It prints `CLOSED` or `MERGED`: the pull request is closed. Post nothing, push nothing and finish.
-- The command fails or prints anything else: run it once more. If it fails again, you do not know whether the pull request is closed. Post nothing, push nothing, and say what failed.
+- It prints anything else: that is a failure, because you do not know whether the pull request is closed.
 
 ## 2. Stop if the pull request's branch has moved
 
@@ -31,7 +40,7 @@ Only if the brief names a temporary branch. If it is `none`, there are no fixes:
 git push origin <checked commit>:refs/heads/<the pull request's branch>
 ```
 
-Never push this branch by force. If the push is refused because the branch has moved, post nothing and finish.
+Never push this branch by force. If the push is refused because the branch has moved, that is not a failure: post nothing and finish.
 
 ## 4. Reply to the items
 
@@ -61,13 +70,18 @@ For the verdict *nothing asked*, which takes no text:
 ofs-reply <owner>/<name>#<number> <item id> nothing
 ```
 
-If the command fails, run it once more. If it says that nothing was posted because the item already has a reply, go on.
+Two messages of `ofs-reply` are not a failure:
+
+- It says that the item is already answered or already asked: go on with the next item.
+- It says that the item is not on the pull request: compare the item id and the pull request with the brief. If you mistyped one, run the command again with the right one. If both are right, the comment was deleted: go on with the next item.
 
 ## 5. Delete the temporary branch
 
-Only when nothing in step 4 failed. Delete only `feedback/pr-<number>-round-<round>`, and only if the first command finds it:
+Delete only `feedback/pr-<number>-round-<round>`, and only if the first command finds it:
 
 ```bash
 git ls-remote --heads origin feedback/pr-<number>-round-<round>
 git push origin --delete feedback/pr-<number>-round-<round>
 ```
+
+If this step fails, every reply was still posted: your output starts with `The feedback was answered.`

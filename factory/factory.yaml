@@ -69,6 +69,7 @@ blueprint:
         Every item of feedback in full: its id, its state ("asked" means that this factory has asked a question about it
         which is still open), its author, its file and line, its link, its text and the rest of its conversation.
         How many comments were left out, which must not be read.
+        If there is a part "Earlier in the conversation and already answered, for context only", that part in full.
         If the stage runs again, also why: each problem the reviewer found, or that the pull request's branch had moved
       outputs: >-
         Every item's id, verdict and reply text.
@@ -84,6 +85,7 @@ blueprint:
         The pull request as owner/name#number, its branch and the round.
         Every item of feedback in full: its id, its state ("asked" means that this factory has asked a question about it
         which is still open), its file and line, its link, its text and the rest of its conversation.
+        If there is a part "Earlier in the conversation and already answered, for context only", that part in full.
         For every item, the engineer's verdict and reply text, word for word.
         The temporary branch or 'none', the head commit the engineer checked out, and the test results
       outputs: >-
@@ -103,18 +105,23 @@ blueprint:
         The pull request as owner/name#number, its branch and the round.
         For every item, its id and the verdict and reply text that the reviewer approved, word for word.
         The temporary branch or 'none', the head commit the engineer checked out, and the full hash of the commit
-        the reviewer checked
+        the reviewer checked.
+        If the stage runs again, also what failed
       outputs: >-
         First the one of these sentences that is true:
         'The feedback was answered.' (also when only a question was posted, or when nothing was due because a question is still open),
-        'The pull request was closed, so nothing was posted.' or
-        'The pull request's branch had moved, so nothing was posted.'
-        If none is true, say what failed instead.
+        'The pull request was closed, so nothing was posted.',
+        'The pull request's branch had moved, so nothing was posted.' or
+        'Something failed before every reply was posted.'
+        If something failed, then what failed.
         Then what was posted for each item.
       prompt:
         file: stages/answer-feedback.md
       to:
         - stage: address_feedback
           when: The pull request's branch had moved, so nothing was posted.
+        # Without this edge, a retry would only ask the foreman again: the replies would never be posted.
+        - stage: answer_feedback
+          when: Something failed before every reply was posted.
         - stage: end
           when: The feedback was answered, or the pull request was closed.

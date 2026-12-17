@@ -33,7 +33,7 @@ export function feedbackPrompt(a: FeedbackAutomation, pr: PullRequest, found: { 
 
 // Both are posted in public, so neither gives the task's reason, which may quote a worker.
 export function stopNotice(taskId: number, status: TaskStatus): string {
-  return `The factory stopped working on this feedback. Task ${taskId} is ${status}. \`./factory status ${taskId}\` shows why, and \`./factory retry ${taskId}\` continues it.`;
+  return `The factory stopped working on this feedback. Task ${taskId} is ${status}. \`./factory status ${taskId}\` shows why.`;
 }
 
 export function missedNotice(taskId: number, urls: string[]): string {

@@ -20,14 +20,18 @@ The last command prints the head commit. Use it from here on, and report it in f
 
 Read every item before you change anything. Act only on the items in the brief, and do not read other comments on the pull request. Judge an item together with the rest of its conversation: when a person answers this factory's question in a thread, the item is the answer, and its verdict covers what the whole thread asks for.
 
+The brief may also have a part "Earlier in the conversation and already answered, for context only". The comments in it are not items: give them no verdict and do not report them. Use them to understand an item that refers to one. An item such as "I disagree, do it" is about an earlier comment and this factory's reply to it. Judge what the two comments ask for together.
+
 | Verdict | When | Reply text |
 | --- | --- | --- |
 | *fixed* | The comment asks for a change, and is right. | The commit and what it changed, and what shows that it works |
 | *no change* | The comment is wrong, already handled, or asks for something that is not needed. Or it only asks a question, such as "Why is this 60 seconds?". | The technical reason, or the full answer to the question, pointing at code or a test |
-| *unclear* | You cannot act on it without guessing, and neither the code nor the other items settle it. Or it asks for a change that conflicts with a decision in `docs/architecture.md`, and no person has answered a question about that yet: then no other verdict is right. | One question |
+| *unclear* | You cannot act on it without guessing, and neither the code nor the other items settle it. Or it asks for a change that conflicts with a decision in `docs/architecture.md`, does not itself say to change that decision, and no person has answered a question about that yet: then no other verdict is right. | One question |
 | *nothing asked* | It asks for no change and no answer, such as "LGTM". | none |
 
 A comment that only asks a question is *unclear* only if you cannot tell what it asks. Otherwise answer it. If neither the code nor the documentation gives the answer, say so in the reply text and do not guess.
+
+A comment that itself says to change a decision in `docs/architecture.md` needs no question about that. Judge it like any other comment. If you fix it, update that document in the same commit. Also update it when you make such a change because a person's answer to a question asks for it.
 
 An item marked "asked" has a question from this factory that is still open. Look for the answer in the other items:
 
