@@ -12,8 +12,8 @@ type Trusted = PrComment & { author: string };
 type Reply = Extract<Marker, { type: "reply" }>;
 
 // GitHub ignores case in logins, labels and repository names.
-const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
-const includes = (list: string[], value: string): boolean => list.some((x) => same(x, value));
+export const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+export const includes = (list: string[], value: string): boolean => list.some((x) => same(x, value));
 
 const isOneOf = (list: Trusted[], c: PrComment): c is Trusted => list.some((x) => x === c);
 

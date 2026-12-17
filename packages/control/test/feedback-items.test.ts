@@ -2,16 +2,12 @@ import { describe, expect, test } from "vitest";
 import { withMarker, type FeedbackAutomation, type FeedbackTrigger, type ReplyKind } from "@ofsc/shared";
 import { findItems } from "../src/feedback/items.js";
 import type { PrComment, PrThread, PullRequest } from "../src/feedback/source.js";
+import { by, pull } from "./fakes.js";
 
 const who = { factory: "f", viewer: "me" };
-const by = (author: string | null, id: number, body = `text ${id}`, seen = false): PrComment => ({ id, author, body, url: `https://x/${id}`, seen });
 const marked = (id: number, item: string, kind: ReplyKind, author = "me", factory = "f"): PrComment =>
   by(author, id, withMarker(`reply ${id}`, { type: "reply", factory, item, kind }));
 const thread = (...comments: PrComment[]): PrThread => ({ resolved: false, path: "src/a.ts", line: 3, comments });
-const pull = (over: Partial<PullRequest> = {}): PullRequest => ({
-  repository: "o/n", number: 7, title: "T", url: "https://x/pr", branch: "b", headCommit: "c", base: "main",
-  labels: ["factory"], reviews: [], threads: [], comments: [], ...over,
-});
 const trigger = (event: FeedbackTrigger["event"], over: Partial<FeedbackTrigger> = {}): FeedbackTrigger =>
   ({ event, repositories: ["o/n"], labels: ["factory"], authors: ["me"], ...over });
 const onReview = (over: Partial<FeedbackTrigger> = {}) => trigger("pull_request_review_submitted", over);

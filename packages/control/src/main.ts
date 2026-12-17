@@ -2,12 +2,15 @@
 import { realpathSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
-import { FACTORY_DIR } from "@ofsc/shared";
+import { FACTORY_DIR, feedbackAutomations, gitHubApi, redactor } from "@ofsc/shared";
 import { createApi } from "./api.js";
 import { AgentHub } from "./agents/hub.js";
 import { buildInit } from "./agents/init.js";
 import { ConfigError, loadConfig } from "./config.js";
 import { Engine } from "./engine/engine.js";
+import { GitHubPullRequests } from "./feedback/github-source.js";
+import { FeedbackPoller } from "./feedback/poller.js";
+import type { PullRequestSource } from "./feedback/source.js";
 import { loadEmitted } from "./model.js";
 import { RunService } from "./runs.js";
 import { DockerSandboxDriver } from "./sandbox/docker.js";
@@ -18,16 +21,16 @@ import { PgStore } from "./store/pg.js";
 import type { Store } from "./store/store.js";
 
 export interface Started { apiPort: number; agentPort: number; engine: Engine; stop(): Promise<void> }
-export interface StartOverrides { store?: Store; driver?: SandboxDriver }
+export interface StartOverrides { store?: Store; driver?: SandboxDriver; pullRequests?: PullRequestSource }
 
-/** Loads the emitted files and configuration, migrates the store, recovers tasks, and listens. Throws ConfigError before listening. */
+/** Loads the emitted files and configuration, migrates the store, recovers tasks, listens, and looks for pull request feedback if an automation asks for it. Throws ConfigError before listening. */
 export async function start(env: Record<string, string | undefined>, overrides: StartOverrides = {}): Promise<Started> {
   const { model, target } = loadEmitted(env["OFS_FACTORY_DIR"] || FACTORY_DIR);
   const config = loadConfig(env, model.factory);
 
   const closers: (() => Promise<void>)[] = [];
   const closeAll = async (): Promise<void> => {
-    // Most recently opened first: API, hub, store.
+    // Most recently opened first: poller, API, hub, store.
     for (const close of closers.splice(0).reverse()) await close().catch(() => {});
   };
 
@@ -64,6 +67,19 @@ export async function start(env: Record<string, string | undefined>, overrides: 
       api.close(() => resolve());
     }));
     const apiPort = (api.address() as AddressInfo).port;
+
+    const automations = feedbackAutomations(model.factory);
+    if (automations.length > 0) {
+      const token = env["GITHUB_TOKEN"] ?? "";
+      const redact = redactor({ GITHUB_TOKEN: token }, ["GITHUB_TOKEN"]);
+      const poller = new FeedbackPoller({
+        engine, store, source: overrides.pullRequests ?? new GitHubPullRequests(gitHubApi(token)),
+        automations, factory: model.factory.name, maxRounds: config.maxFeedbackRounds,
+        log: (line) => { process.stderr.write(`feedback: ${redact(line)}\n`); },
+      });
+      closers.push(() => poller.stop());
+      poller.start(config.githubPollMs);
+    }
 
     let stopping: Promise<void> | null = null;
     const stop = (): Promise<void> => (stopping ??= closeAll());

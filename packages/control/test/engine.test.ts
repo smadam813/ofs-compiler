@@ -5,10 +5,8 @@ import { routedNote } from "../src/prompts.js";
 import { TurnCancelled } from "../src/runs.js";
 import type { Cursor, TaskEvent, TaskSource, TaskStatus } from "../src/records.js";
 import { sandboxName } from "../src/sandbox/driver.js";
-import { MemoryStore } from "../src/store/memory.js";
-import { ObservedStore } from "../src/store/observed.js";
 import { leaf } from "./fakes.js";
-import { nested, scope, setup } from "./walker-env.js";
+import { engineEnv, hold, nested, scope, setup } from "./walker-env.js";
 
 const review = { name: "review", prompt: "Is it good?", outputs: "a verdict" };
 
@@ -21,24 +19,8 @@ const CHOICE = scope("foreman", "a", [leaf("a", "foreman", [{ stage: "b", when: 
 /** a -> n -> end, where n is a nested scope driven by lead: x -> end. */
 const NESTED = scope("foreman", "a", [leaf("a", "foreman", "n"), nested("n", scope("lead", "x", [leaf("x", "lead", "end")]), "end")]);
 
-/** One store shared by the RunService and the engine, as main.ts will build it. */
-function env(blueprint: ResolvedScope = SIMPLE, workers: string[] = []) {
-  const store = new ObservedStore(new MemoryStore());
-  const e = setup(blueprint, workers, store);
-  const engine = new Engine(e.deps);
-  return { ...e, store, engine };
-}
+const env = (blueprint: ResolvedScope = SIMPLE, workers: string[] = []) => engineEnv(blueprint, workers);
 type Env = ReturnType<typeof env>;
-
-/** A channel reply that signals when its turn starts and holds the turn open until released. */
-function hold(text = "held output") {
-  let started!: () => void;
-  let release!: () => void;
-  const begun = new Promise<void>((r) => { started = r; });
-  const released = new Promise<void>((r) => { release = r; });
-  const reply = async (): Promise<string> => { started(); await released; return text; };
-  return { reply, begun, release };
-}
 
 const statuses = async (e: Env, id: number) => (await e.events(id, "task.status")).map((d) => d["status"]);
 

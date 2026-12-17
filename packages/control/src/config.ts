@@ -2,7 +2,12 @@ import { AGENT_PORT, CONTROL_PORT, FACTORY_DIR } from "@ofsc/shared";
 import type { ResolvedFactory } from "@ofsc/shared";
 
 export interface Limits { visitsPerStage: number; visitsPerTask: number; harnessTurns: number; turnTimeoutMs: number; readyTimeoutMs: number }
-export interface Config { databaseUrl: string; factoryDir: string; apiPort: number; agentPort: number; limits: Limits }
+export interface Config {
+  databaseUrl: string; factoryDir: string; apiPort: number; agentPort: number; limits: Limits;
+  /** Feedback tasks per pull request that start by themselves. */
+  maxFeedbackRounds: number;
+  githubPollMs: number;
+}
 
 /** Names only, never values. `missing` is sorted; `invalid` names variables whose value could not be used. */
 export class ConfigError extends Error {
@@ -15,9 +20,11 @@ export class ConfigError extends Error {
   }
 }
 
-const MINUTE = 60_000;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
 /** Node runs a timer longer than 2^31-1 ms after 1 ms, so a longer time limit would end every turn at once. */
-const MAX_TIMER_MINUTES = Math.floor((2 ** 31 - 1) / MINUTE);
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const MAX_TIMER_MINUTES = Math.floor(MAX_TIMER_MS / MINUTE);
 const MAX_PORT = 65_535;
 
 export function loadConfig(env: Record<string, string | undefined>, factory: ResolvedFactory): Config {
@@ -55,9 +62,11 @@ export function loadConfig(env: Record<string, string | undefined>, factory: Res
     turnTimeoutMs: number("OFS_TURN_TIMEOUT_MINUTES", 30, 1, MAX_TIMER_MINUTES) * MINUTE,
     readyTimeoutMs: number("OFS_READY_TIMEOUT_MINUTES", 15, 1, MAX_TIMER_MINUTES) * MINUTE,
   };
+  const maxFeedbackRounds = number("OFS_MAX_FEEDBACK_ROUNDS", 3, 1);
+  const githubPollMs = number("OFS_GITHUB_POLL_SECONDS", 60, 15, Math.floor(MAX_TIMER_MS / SECOND)) * SECOND;
   const apiPort = number("OFS_API_PORT", CONTROL_PORT, 0, MAX_PORT);
   const agentPort = number("OFS_AGENT_PORT", AGENT_PORT, 0, MAX_PORT);
 
   if (missing.size || invalid.size) throw new ConfigError([...missing].sort(), [...invalid].sort());
-  return { databaseUrl, factoryDir: env["OFS_FACTORY_DIR"] || FACTORY_DIR, apiPort, agentPort, limits };
+  return { databaseUrl, factoryDir: env["OFS_FACTORY_DIR"] || FACTORY_DIR, apiPort, agentPort, limits, maxFeedbackRounds, githubPollMs };
 }
