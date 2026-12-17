@@ -1,6 +1,6 @@
 // A rehearsal of this repository's own blueprint (factory/), in one process: the real engine, hub, API and ofs-ctl,
-// real AgentClients over real WebSockets. Only the sandbox (an AgentClient in this process) and the harness (scripted
-// answers) are fake.
+// real AgentClients over real WebSockets. Only the sandbox (an AgentClient in this process), the harness (scripted
+// answers) and GitHub (no pull requests, because this factory's automation looks for feedback) are fake.
 import { cpSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,6 +18,7 @@ import { GATE_ANSWER_SCHEMA, GATE_WHEN_SCHEMA } from "../src/prompts.js";
 import type { SandboxDriver, SandboxSpec } from "../src/sandbox/driver.js";
 import { MemoryStore } from "../src/store/memory.js";
 import type { Store } from "../src/store/store.js";
+import { FakePullRequests } from "./fakes.js";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TIMEOUT = 20_000;
@@ -233,7 +234,7 @@ beforeEach(async () => {
   driver = new InProcessDriver(() => `ws://127.0.0.1:${started.agentPort}`);
   memory = new MemoryStore();
   process1 = severable(memory);
-  started = await start(env, { store: process1.store, driver });
+  started = await start(env, { store: process1.store, driver, pullRequests: new FakePullRequests() });
 }, TIMEOUT);
 
 afterEach(async () => {
@@ -439,7 +440,7 @@ test("a control service that stops mid-turn and starts again on the same store l
   // The first service dies: it writes nothing more, and its ports close.
   process1.sever();
   await started.stop();
-  started = await start(env, { store: memory, driver });
+  started = await start(env, { store: memory, driver, pullRequests: new FakePullRequests() });
   await settled(1, "interrupted (the control service restarted)");
   expect(driver.running).toEqual([]);
 

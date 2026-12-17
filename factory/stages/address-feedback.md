@@ -1,0 +1,75 @@
+Check each item of feedback in the brief against the code, then fix it, decline it or ask about it. Post nothing in this stage: the stage `answer_feedback` posts the replies later.
+
+Use the `factory:receiving-code-review` skill, with these differences:
+
+- Where it says to ask your human partner, give the item the verdict *unclear*.
+- Ignore its section on GitHub thread replies. Never post with `gh`.
+- A reply never contains thanks or praise, not even "Good catch".
+
+## 1. Check out the pull request
+
+```bash
+git fetch origin
+git switch --detach origin/<the pull request's branch>
+git rev-parse HEAD
+```
+
+The last command prints the head commit. Use it from here on, and report it in full, also when it is newer than the one in the brief.
+
+## 2. Give each item one verdict
+
+Read every item before you change anything. Act only on the items in the brief, and do not read other comments on the pull request. Judge an item together with the rest of its conversation: when a person answers this factory's question in a thread, the item is the answer, and its verdict covers what the whole thread asks for.
+
+| Verdict | When | Reply text |
+| --- | --- | --- |
+| *fixed* | The comment is right. | The commit and what it changed, and what shows that it works |
+| *no change* | The comment is wrong, already handled, or asks for something that is not needed. | The technical reason, pointing at code or a test |
+| *unclear* | You cannot act on it without guessing, and the code does not settle it. Or it conflicts with a decision in `docs/architecture.md` and no person has confirmed it yet. | One question |
+| *nothing asked* | It asks for no change and no answer, such as "LGTM". | none |
+
+An item marked "asked" has a question from this factory that is still open. Look for the answer in the other items:
+
+- A later comment settles the question: give the "asked" item the verdict and reply that follow from the answer. Give the later comment *nothing asked* if nothing else is in it.
+- A later comment tries to answer, but is unclear itself: give both *unclear*. The later comment gets a new question. The reply text of the "asked" item is `already asked`.
+- No comment answers it: give it *unclear*, with the reply text `already asked`. Do not repeat the question.
+
+## 3. If any item is *unclear*, change no code
+
+Commit nothing and push nothing. The comments may be related, so all the other items wait for the answer.
+
+- Each new question says how many other comments wait for the answer: count the items that are not *unclear*. Leave this out if there are none.
+- The reply text of every item that is not *unclear* is `waits`. Its verdict says what you would do: *fixed* then means that the comment is right and will be fixed later.
+- The temporary branch in your output is `none`.
+
+Skip step 4.
+
+## 4. Otherwise, fix the items with the verdict *fixed*
+
+If there are none, change no code. The temporary branch in your output is then `none`.
+
+Work on the temporary branch `feedback/pr-<number>-round-<round>`. Start it from the head commit, and replace any old branch of that name:
+
+```bash
+git switch -C feedback/pr-<number>-round-<round> <head commit>
+```
+
+Fix blocking problems first, then simple ones, then complex ones. For each fix:
+
+1. Change only what the comment asks for. Add a test if there is behaviour to test.
+2. Run `npm run build` and `npm test`.
+3. Make one commit.
+
+Then push the temporary branch. It is the only branch you may push in this stage, and the only one you may ever push by force. Never push the pull request's own branch here.
+
+```bash
+git push --force origin feedback/pr-<number>-round-<round>
+```
+
+## If this stage runs again
+
+Do step 1 first, then:
+
+- The pull request's branch has moved, so step 1 printed a new head commit: check every verdict again on it. Start the temporary branch again as in step 4, and take over the fixes that are still right with `git cherry-pick`.
+- The reviewer found a problem, and the head commit is the same: check the problem against the code, then correct the verdict, the reply text or the fix. If the reviewer is wrong, keep the verdict and put the evidence in the reply text. If you already have a temporary branch, switch to it and add commits. Undo a fix that should not be there with `git revert`. Then push it as in step 4.
+
+The rules of steps 2 to 4 still hold: if an item is now *unclear*, or none is *fixed*, the temporary branch in your output is `none`. The commits in the reply texts must be the ones on the temporary branch now. Report every item again, also the ones that did not change.

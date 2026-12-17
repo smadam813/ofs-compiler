@@ -61,3 +61,60 @@ blueprint:
       prompt:
         file: stages/handoff.md
       to: end
+    # No stage above leads here: only the automation pr-feedback starts a task at address_feedback.
+    address_feedback:
+      worker: engineer
+      inputs: >-
+        The pull request as owner/name#number, its link, its branch, its head commit and the round.
+        Every item of feedback in full: its id, its state ("asked" means that this factory has asked a question about it
+        which is still open), its author, its file and line, its link, its text and the rest of its conversation.
+        How many comments were left out, which must not be read.
+        If the stage runs again, also why: each problem the reviewer found, or that the pull request's branch had moved
+      outputs: >-
+        Every item's id, verdict and reply text.
+        The temporary branch with the full hash of its last commit, or 'none' if no code was changed.
+        The full hash of the pull request's head commit that was checked out.
+        The test results.
+      prompt:
+        file: stages/address-feedback.md
+      to: check_feedback
+    check_feedback:
+      worker: reviewer
+      inputs: >-
+        The pull request as owner/name#number, its branch and the round.
+        Every item of feedback in full: its id, its state ("asked" means that this factory has asked a question about it
+        which is still open), its file and line, its link, its text and the rest of its conversation.
+        For every item, the engineer's verdict and reply text, word for word.
+        The temporary branch or 'none', the head commit the engineer checked out, and the test results
+      outputs: >-
+        First one of these two sentences: 'The reviewer approved every verdict.' or 'The reviewer found a problem.'
+        Then the full hash of the commit that was checked, what was verified for each item, every problem found,
+        and the results of the commands that were run.
+      prompt:
+        file: stages/check-feedback.md
+      to:
+        - stage: address_feedback
+          when: The reviewer found a problem.
+        - stage: answer_feedback
+          when: The reviewer approved every verdict.
+    answer_feedback:
+      worker: engineer
+      inputs: >-
+        The pull request as owner/name#number, its branch and the round.
+        For every item, its id and the verdict and reply text that the reviewer approved, word for word.
+        The temporary branch or 'none', the head commit the engineer checked out, and the full hash of the commit
+        the reviewer checked
+      outputs: >-
+        First the one of these sentences that is true:
+        'The feedback was answered.' (also when only a question was posted, or when nothing was due because a question is still open),
+        'The pull request was closed, so nothing was posted.' or
+        'The pull request's branch had moved, so nothing was posted.'
+        If none is true, say what failed instead.
+        Then what was posted for each item.
+      prompt:
+        file: stages/answer-feedback.md
+      to:
+        - stage: address_feedback
+          when: The pull request's branch had moved, so nothing was posted.
+        - stage: end
+          when: The feedback was answered, or the pull request was closed.
