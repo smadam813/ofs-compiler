@@ -64,7 +64,7 @@ ofs-reply <owner>/<name>#<number> <item id> question <<'EOF'
 EOF
 ```
 
-For the verdict *nothing asked*, which takes no text:
+For the verdict *nothing asked*, whose reply text is `react only`. This command reacts to the comment, so run it even if the brief says to post no reply: without it the item counts as unanswered.
 
 ```bash
 ofs-reply <owner>/<name>#<number> <item id> nothing

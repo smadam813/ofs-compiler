@@ -27,7 +27,7 @@ The brief may also have a part "Earlier in the conversation and already answered
 | *fixed* | The comment asks for a change, and is right. | The commit and what it changed, and what shows that it works |
 | *no change* | The comment is wrong, already handled, or asks for something that is not needed. Or it only asks a question, such as "Why is this 60 seconds?". | The technical reason, or the full answer to the question, pointing at code or a test |
 | *unclear* | You cannot act on it without guessing, and neither the code nor the other items settle it. Or it asks for a change that conflicts with a decision in `docs/architecture.md`, does not itself say to change that decision, and no person has answered a question about that yet: then no other verdict is right. | One question |
-| *nothing asked* | It asks for no change and no answer, such as "LGTM". | none |
+| *nothing asked* | It asks for no change and no answer, such as "LGTM". | `react only`: the stage `answer_feedback` then reacts to it, so that it counts as answered |
 
 A comment that only asks a question is *unclear* only if you cannot tell what it asks. Otherwise answer it. If neither the code nor the documentation gives the answer, say so in the reply text and do not guess.
 
